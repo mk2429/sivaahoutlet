@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 
 const today = () => {
   const d = new Date();
@@ -92,10 +93,13 @@ const emptyPurchase = () => ({
   notes: "",
 });
 
-const emptyPiece = () => ({
+const emptyPiece = (defaultSilverRate = "") => ({
   weight: "",
   batchId: "",
-  acquisitionSilverRate: "",
+  acquisitionSilverRate:
+    defaultSilverRate !== "" && defaultSilverRate != null
+      ? String(defaultSilverRate)
+      : "",
   acquisitionLabourPerGram: "",
 });
 
@@ -131,7 +135,9 @@ export default function ProductsInventory() {
   const [products, setProducts] = useState([]);
   const [selectedProducts, setSelectedProducts] = useState([]);
   const [productSearch, setProductSearch] = useState("");
-  const [productToAdd, setProductToAdd] = useState("");
+
+  // Single bill-level acquisition silver rate applied automatically to all pieces
+  const [billSilverRate, setBillSilverRate] = useState("");
 
   const [purchase, setPurchase] = useState(emptyPurchase());
   const [payments, setPayments] = useState([{ method: "Cash", amount: "" }]);
@@ -183,12 +189,49 @@ export default function ProductsInventory() {
     loadProducts();
   }, [loadProducts]);
 
+  // Whenever billSilverRate changes at the top, sync it to all pieces in the bill
+  function handleBillSilverRateChange(newRate) {
+    setBillSilverRate(newRate);
+
+    setSelectedProducts((prev) =>
+      prev.map((group) => {
+        const isCustomNonErp =
+          group.product.sku?.startsWith("AYO-") ||
+          group.product.batchids.length === 0;
+
+        return {
+          ...group,
+          pieces: group.pieces.map((piece) => {
+            const updatedPiece = {
+              ...piece,
+              acquisitionSilverRate: newRate,
+            };
+
+            if (
+              isCustomNonErp &&
+              newRate !== "" &&
+              piece.acquisitionLabourPerGram !== ""
+            ) {
+              updatedPiece.batchId = buildManualBatchId(
+                purchase.purchaseDate,
+                newRate,
+                piece.acquisitionLabourPerGram
+              );
+            }
+
+            return updatedPiece;
+          }),
+        };
+      })
+    );
+  }
+
   const generatedSkuPreview = useMemo(
     () => previewSku(newProductForm.category, newProductForm.name, products),
     [newProductForm.category, newProductForm.name, products]
   );
 
-async function handleImageUpload(e) {
+  async function handleImageUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -196,7 +239,6 @@ async function handleImageUpload(e) {
     setModalError("");
 
     try {
-      // 1. Get short-lived signed parameters from our Next.js backend
       const sigRes = await fetch("/api/admin/upload", {
         method: "POST",
       });
@@ -206,7 +248,6 @@ async function handleImageUpload(e) {
         throw new Error(sigData.message || "Could not get upload signature.");
       }
 
-      // 2. Upload directly from the browser to Cloudinary
       const formData = new FormData();
       formData.append("file", file);
       formData.append("api_key", sigData.apiKey);
@@ -289,7 +330,7 @@ async function handleImageUpload(e) {
         ...prev,
         {
           product: created,
-          pieces: [emptyPiece()],
+          pieces: [emptyPiece(billSilverRate)],
         },
       ]);
 
@@ -396,7 +437,7 @@ async function handleImageUpload(e) {
       ...previous,
       {
         product,
-        pieces: [emptyPiece()],
+        pieces: [emptyPiece(billSilverRate)],
       },
     ]);
 
@@ -416,7 +457,7 @@ async function handleImageUpload(e) {
         group.product.erpProductId === productId
           ? {
               ...group,
-              pieces: [...group.pieces, emptyPiece()],
+              pieces: [...group.pieces, emptyPiece(billSilverRate)],
             }
           : group
       )
@@ -457,12 +498,13 @@ async function handleImageUpload(e) {
           );
 
           piece.batchId = value;
-          piece.acquisitionSilverRate = batch
-            ? String(batch.silverRate ?? "")
-            : "";
+          // Only pull labourPerGram from batch; keep billSilverRate for acquisitionSilverRate
           piece.acquisitionLabourPerGram = batch
             ? String(batch.labourPerGram ?? "")
             : "";
+          if (billSilverRate !== "") {
+            piece.acquisitionSilverRate = String(billSilverRate);
+          }
         } else {
           piece[field] = value;
 
@@ -580,7 +622,7 @@ async function handleImageUpload(e) {
           !Number.isFinite(silver) ||
           silver < 0
         ) {
-          return `Enter a valid silver rate for ${product.name}, Piece ${index + 1}.`;
+          return `Enter a valid acquisition silver rate for ${product.name}, Piece ${index + 1}.`;
         }
 
         if (
@@ -682,6 +724,7 @@ async function handleImageUpload(e) {
 
         purchase: {
           ...purchase,
+          billSilverRate: Number(billSilverRate) || 0,
           supplierName: purchase.supplierName.trim(),
           gst: Number(purchase.gst) || 0,
           transport: Number(purchase.transport) || 0,
@@ -710,7 +753,7 @@ async function handleImageUpload(e) {
       const summary = data.purchaseSummary || {};
 
       setMessage(
-        `Purchase ${data.purchaseNumber} saved successfully. ` +
+        `Batch / Purchase #${data.purchaseNumber} saved successfully! ` +
           `${summary.totalProducts ?? selectedProducts.length} products, ` +
           `${summary.totalPieces ?? totalPieces} pieces added. ` +
           `Total: ${money(summary.totalCost)}. ` +
@@ -722,7 +765,6 @@ async function handleImageUpload(e) {
       setPurchase(emptyPurchase());
       setPayments([{ method: "Cash", amount: "" }]);
       setProductSearch("");
-      setProductToAdd("");
 
       await loadProducts();
     } catch (err) {
@@ -739,21 +781,30 @@ async function handleImageUpload(e) {
         <div>
           <h2 className="text-2xl font-bold">Products & Inventory</h2>
           <p className="mt-1 text-sm text-gray-500">
-            Create one purchase with multiple products and multiple pieces.
+            Create one purchase batch with multiple products and pieces.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setModalError("");
-            setNewProductForm(emptyNewProduct());
-            setShowCreateModal(true);
-          }}
-          className="rounded-lg bg-black px-4 py-2.5 text-sm font-semibold text-white hover:bg-gray-800"
-        >
-          + Add Custom Product (Non-Website)
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/purchase-batches"
+            className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-gray-800 hover:bg-gray-50"
+          >
+            View All Added Batches →
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              setModalError("");
+              setNewProductForm(emptyNewProduct());
+              setShowCreateModal(true);
+            }}
+            className="rounded-lg bg-black px-4 py-2.5 text-sm font-semibold text-white hover:bg-gray-800"
+          >
+            + Add Custom Product (Non-Website)
+          </button>
+        </div>
       </div>
 
       {/* ALERTS */}
@@ -791,6 +842,33 @@ async function handleImageUpload(e) {
               0
             )}
           </p>
+        </div>
+      </div>
+
+      {/* BILL-LEVEL ACQUISITION SILVER RATE (APPLIES TO ALL PIECES IN THIS BILL) */}
+      <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
+        <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-2">
+          <div>
+            <h3 className="text-base font-bold text-gray-900">
+              Bill Acquisition Silver Rate (₹/g)
+            </h3>
+            <p className="mt-0.5 text-xs text-gray-600">
+              Enter once here — automatically fills Acquisition Silver Rate for
+              every piece added below (you can still edit individual pieces).
+            </p>
+          </div>
+
+          <div>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={billSilverRate}
+              onChange={(e) => handleBillSilverRateChange(e.target.value)}
+              placeholder="e.g. 150"
+              className="w-full rounded-lg border border-blue-300 bg-white px-3 py-2.5 text-base font-semibold focus:border-black focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
@@ -974,8 +1052,8 @@ async function handleImageUpload(e) {
                       </h5>
                       <p className="text-xs text-gray-500">
                         {isCustomNonErp
-                          ? "Enter weight, silver rate, and labour rate (Batch ID auto-generates)."
-                          : "Enter weight and select the ERP batch for each piece."}
+                          ? "Enter weight and labour rate (Silver rate comes from top box; Batch ID auto-generates)."
+                          : "Enter weight and select ERP batch (Labour rate comes from batch; Silver rate comes from top box)."}
                       </p>
                     </div>
 
@@ -1069,7 +1147,8 @@ async function handleImageUpload(e) {
                                       key={batch.batchId}
                                       value={batch.batchId}
                                     >
-                                      {batch.batchId} · {batch.date}
+                                      {batch.batchId} · {batch.date} (Lab: ₹
+                                      {batch.labourPerGram}/g)
                                     </option>
                                   ))}
                                 </select>
@@ -1091,7 +1170,7 @@ async function handleImageUpload(e) {
                                     e.target.value
                                   )
                                 }
-                                placeholder="e.g. 150"
+                                placeholder="Auto-filled from top silver rate"
                                 className={inputClass}
                               />
                             </label>
@@ -1119,8 +1198,9 @@ async function handleImageUpload(e) {
 
                           {selectedBatch && (
                             <p className="mt-2 text-xs text-gray-500">
-                              Batch date: {selectedBatch.date} · Historical
-                              silver rate: ₹{selectedBatch.silverRate}/g
+                              Batch date: {selectedBatch.date} · Batch Labour: ₹
+                              {selectedBatch.labourPerGram}/g (Batch tag silver:
+                              ₹{selectedBatch.silverRate}/g)
                             </p>
                           )}
                         </div>
@@ -1140,7 +1220,7 @@ async function handleImageUpload(e) {
           <div className="rounded-xl border bg-white p-4">
             <h3 className="text-lg font-bold">Supplier & Invoice Details</h3>
             <p className="mt-1 text-xs text-gray-500">
-              These details apply to the entire purchase.
+              These details apply to the entire purchase batch.
             </p>
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1313,11 +1393,6 @@ async function handleImageUpload(e) {
                 </div>
               ))}
             </div>
-
-            <p className="mt-3 text-xs text-gray-500">
-              Cash goes to Cash. UPI and bank transfer are recorded against
-              their respective accounts.
-            </p>
           </div>
 
           {/* PURCHASE SUMMARY */}
@@ -1407,8 +1482,7 @@ async function handleImageUpload(e) {
             No products added to this purchase yet.
           </p>
           <p className="mt-1 text-sm text-gray-500">
-            Search and add your first product above, or create a non-website
-            product.
+            Enter the bill silver rate above and search/add your first product.
           </p>
         </div>
       )}
