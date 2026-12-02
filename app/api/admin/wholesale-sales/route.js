@@ -14,6 +14,8 @@ import {
   calculatePiecePricing,
 } from "@/lib/pricing";
 
+const WHOLESALE_CUSTOMER_NAME = "Wholesale";
+
 function error(message, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
@@ -41,6 +43,31 @@ async function generateInvoiceNumber() {
   );
 
   return `SV/${financialYear}/${String(counter.lastNumber).padStart(6, "0")}`;
+}
+
+async function getOrCreateWholesaleCustomer(session = null) {
+  const options = {
+    new: true,
+    upsert: true,
+    setDefaultsOnInsert: true,
+    ...(session ? { session } : {}),
+  };
+
+  return Customer.findOneAndUpdate(
+    { name: /^\s*wholesale\s*$/i },
+    {
+      $setOnInsert: {
+        name: WHOLESALE_CUSTOMER_NAME,
+        whatsappNumber: "",
+        gender: "Other",
+        address: "",
+        walletBalance: 0,
+        walletTransactions: [],
+        bills: [],
+      },
+    },
+    options
+  );
 }
 
 export async function GET() {
@@ -92,7 +119,7 @@ export async function POST(request) {
       paymentMethod = "Cash",
       paymentSummary = [],
       amountPaid,
-      salespersonName = "Wholesale",
+      salespersonName = WHOLESALE_CUSTOMER_NAME,
     } = body;
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -158,7 +185,6 @@ export async function POST(request) {
         return error(`${product.name}: enter a valid making/gm.`);
       }
 
-      // Used to preserve calculatedSourceCost snapshot
       const pricing = calculatePiecePricing({
         weight,
         batch,
@@ -194,20 +220,6 @@ export async function POST(request) {
         packagingCostAtSale: PACKAGING_COST,
         costAtSale: wholesaleCostAtSale,
         profitAtSale: round2(listPrice - wholesaleCostAtSale),
-      });
-    }
-
-    // 2. Find or auto-create the single "Wholesale" Customer document
-    let customer = await Customer.findOne({ name: /^wholesale$/i });
-    if (!customer) {
-      customer = await Customer.create({
-        name: "Wholesale",
-        whatsappNumber: "",
-        gender: "Other",
-        address: "",
-        walletBalance: 0,
-        walletTransactions: [],
-        bills: [],
       });
     }
 
@@ -283,6 +295,9 @@ export async function POST(request) {
     let savedSale;
 
     await session.withTransaction(async () => {
+      // 2. Atomically find or create the single "Wholesale" Customer document
+      const wholesaleCustomer = await getOrCreateWholesaleCustomer(session);
+
       // A. Mark pieces as sold & update stockQuantity
       for (const item of normalizedItems) {
         const update = await Product.updateOne(
@@ -314,18 +329,18 @@ export async function POST(request) {
         }
       }
 
-      // B. Create the Sale record
+      // B. Create the Sale record always linked to "Wholesale"
       const [sale] = await Sale.create(
         [
           {
             billNumber,
             silverRateAtSale: activeSilverRate,
-            customerId: customer._id,
+            customerId: wholesaleCustomer._id,
             customerSnapshot: {
-              name: customer.name,
-              whatsappNumber: customer.whatsappNumber || "",
-              address: customer.address || "",
-              gstin: customer.gstin || "",
+              name: WHOLESALE_CUSTOMER_NAME,
+              whatsappNumber: wholesaleCustomer.whatsappNumber || "",
+              address: wholesaleCustomer.address || "",
+              gstin: wholesaleCustomer.gstin || "",
             },
             items: saleItems,
             replacedItems: [],
@@ -343,7 +358,9 @@ export async function POST(request) {
             balance: round2(netAmount - paid),
             paymentMethod,
             paymentSummary: Array.isArray(paymentSummary) ? paymentSummary : [],
-            salespersonName: String(salespersonName || "Wholesale"),
+            salespersonName: String(
+              salespersonName || WHOLESALE_CUSTOMER_NAME
+            ),
             status: "completed",
           },
         ],
@@ -352,8 +369,9 @@ export async function POST(request) {
 
       // C. Push bill into the "Wholesale" customer's bills array
       await Customer.updateOne(
-        { _id: customer._id },
+        { _id: wholesaleCustomer._id },
         {
+          $set: { name: WHOLESALE_CUSTOMER_NAME },
           $push: {
             bills: {
               $each: [
