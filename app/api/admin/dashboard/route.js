@@ -81,7 +81,8 @@ export async function GET() {
 
     const { day, start, end } = getTodayRange();
 
-    const [sales, products] = await Promise.all([
+    const yesterdayStart = new Date(start.getTime() - 24*60*60*1000);
+    const [sales, products, yesterdaySales, lastSale] = await Promise.all([
       Sale.find({
         status: "completed",
         createdAt: { $gte: start, $lte: end },
@@ -89,6 +90,8 @@ export async function GET() {
       Product.find({ active: { $ne: false } })
         .select("pieces")
         .lean(),
+      Sale.find({ status: "completed", createdAt: { $gte: yesterdayStart, $lt: start } }).select("netAmount").lean(),
+      Sale.findOne({ status: "completed" }).sort({ createdAt: -1 }).select("billNumber netAmount createdAt").lean(),
     ]);
 
     const todaySales = sales.reduce(
@@ -157,6 +160,9 @@ export async function GET() {
         instantProfit,
         soldPiecesCount,
         itemsWithUnknownCost,
+        yesterdaySales: yesterdaySales.reduce((sum,sale)=>sum+num(sale.netAmount),0),
+        yesterdayBills: yesterdaySales.length,
+        lastSale: lastSale ? { billNumber: lastSale.billNumber, netAmount: num(lastSale.netAmount), createdAt: lastSale.createdAt } : null,
       },
     });
   } catch (error) {

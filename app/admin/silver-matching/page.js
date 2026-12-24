@@ -968,7 +968,7 @@ export default function SilverMatchingPage() {
 
                       <td>
                         <strong>
-                          {String(item.saleId || "").slice(-8) || "—"}
+                          {item.billNumber || String(item.saleId || "").slice(-8) || "—"}
                         </strong>
                         <br />
                         <span className="sm-muted">

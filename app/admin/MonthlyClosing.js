@@ -509,6 +509,20 @@ setPhysicalBank(
                         )}
                     </Section>
 
+                    <Section title="Reconciliation (hisaab milaan)">
+                        <div style={styles.metrics}>
+                            <Metric label="PURCHASES (MAAL AAYA)" value={money(preview.reconciliation?.purchases)} />
+                            <Metric label="ACQUISITION COGS (BIKA MAAL KI ASAL LAAGAT)" value={money(preview.reconciliation?.acquisitionCogs)} />
+                            <Metric label="CLOSING INVENTORY (ASAL LAAGAT PAR)" value={money(preview.reconciliation?.closingInventoryAtAcquisitionCost)} />
+                            <Metric label="REPLACEMENT COST (SALE-DAY RATE + PACKAGING)" value={money(preview.reconciliation?.replacementCost)} />
+                            {(preview.reconciliation?.founderCapitalSplit || []).map(f => (
+                                <Metric key={f.person} label={`FOUNDER CAPITAL — ${f.person.toUpperCase()}`} value={money(f.amount)} />
+                            ))}
+                            <Metric label="ASSETS (CASH+BANK+INVENTORY)" value={money(preview.reconciliation?.assetsCashBankInventory)} />
+                        </div>
+                        <p style={styles.helper}>{preview.reconciliation?.note}</p>
+                    </Section>
+
                     <Section title="Live closing balances">
                         <div style={styles.metrics}>
                             <Metric

@@ -66,11 +66,11 @@ const initialForm = () => ({
   transactionDate: today(),
   type: "expense",
   amount: "",
-  category: "Rent",
+  category: "",
   description: "",
-  person: "Shared",
-  paymentMethod: "Cash",
-  account: "Cash",
+  person: "",
+  paymentMethod: "",
+  account: "",
   reference: "",
   transferToAccount: "Bank",
 });
@@ -177,8 +177,11 @@ export default function Expenses() {
       const next = { ...previous, [key]: value };
 
       if (key === "type") {
-        next.category = CATEGORIES[value]?.[0] || "Other";
+        // Category sirf kharche ke liye chunna hai; baaki type me auto.
+        next.category = value === "expense" ? "" : (CATEGORIES[value]?.[0] || "Other");
+        next.person = "";
         if (value === "transfer") {
+          next.paymentMethod = "Cash";
           next.account = "Cash";
           next.transferToAccount = "Bank";
         }
@@ -213,6 +216,10 @@ const saveTransaction = async (event) => {
 
     const payload = {
       ...form,
+      category: form.type === "expense" ? form.category : (CATEGORIES[form.type]?.[0] || "Other"),
+      person: ["capital_contribution","founder_loan","founder_withdrawal"].includes(form.type) ? form.person : (form.type === "supplier_payment" ? "Supplier" : "Shared"),
+      paymentMethod: form.type === "transfer" ? form.account : form.paymentMethod,
+      account: form.type === "transfer" ? form.account : (form.paymentMethod === "Cash" ? "Cash" : "Bank"),
       amount: Number(form.amount),
       transactionDate: new Date(
         `${form.transactionDate}T12:00:00`
@@ -334,7 +341,7 @@ const saveTransaction = async (event) => {
 
         <button
           type="button"
-          onClick={() => { setForm((f) => ({ ...f, type: "expense", category: "Rent" })); setActiveTab("add"); }}
+          onClick={() => { setForm({ ...initialForm(), type: "expense" }); setActiveTab("add"); }}
           style={{ padding: "10px 14px", borderRadius: 8, border: 0, background: "#111827", color: "#fff", fontWeight: 650, cursor: "pointer" }}
         >
           + Add Expense
@@ -676,7 +683,7 @@ const saveTransaction = async (event) => {
     date: t.transactionDate,
     type: t.type,
     title: TYPES.find((x) => x.value === t.type)?.label || t.type,
-    description: t.description || t.category,
+    description: [t.person, t.description || t.category].filter(Boolean).join(" — "),
     reference: t.reference || "",
     method: t.paymentMethod || "—",
     account: t.type === "transfer"
@@ -891,60 +898,72 @@ const saveTransaction = async (event) => {
 
           {activeTab === "add" && (
             <form onSubmit={saveTransaction} style={{ ...cardStyle, maxWidth: 850 }}>
-              <h3 style={{ marginTop: 0 }}>Add Expense / Money Entry</h3>
+              <h3 style={{ marginTop: 0 }}>Kharcha / Paisa Entry</h3>
               <p style={{ color: "#6b7280", fontSize: 12 }}>
                 Roz ka kharcha yahan daalo. Sales ka paisa bill se apne aap aata hai — yahan dobara mat daalo.
               </p>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
                 <div>
-                  <label style={labelStyle}>Transaction Date *</label>
+                  <label style={labelStyle}>Date *</label>
                   <input type="date" required value={form.transactionDate} onChange={(e) => updateForm("transactionDate", e.target.value)} style={inputStyle} />
                 </div>
 
                 <div>
-                  <label style={labelStyle}>Transaction Type *</label>
+                  <label style={labelStyle}>Entry kis cheez ki hai? *</label>
                   <select required value={form.type} onChange={(e) => updateForm("type", e.target.value)} style={inputStyle}>
                     {TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
                   </select>
                 </div>
 
                 <div>
-                  <label style={labelStyle}>Amount (₹) *</label>
-                  <input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => updateForm("amount", e.target.value)} placeholder="Enter amount" style={inputStyle} />
+                  <label style={labelStyle}>Kitna paisa (₹) *</label>
+                  <input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => updateForm("amount", e.target.value)} placeholder="Amount likho" style={inputStyle} />
                 </div>
 
+                {form.type === "expense" && (
                 <div>
-                  <label style={labelStyle}>Category *</label>
+                  <label style={labelStyle}>Kharcha kis cheez ka? *</label>
                   <select required value={form.category} onChange={(e) => updateForm("category", e.target.value)} style={inputStyle}>
-                    {(CATEGORIES[form.type] || ["Other"]).map((category) => <option key={category} value={category}>{category}</option>)}
-                  </select>
-                  <small style={{ color: "#6b7280" }}>Fixed list hai — report saaf rahegi.</small>
-                </div>
-
-                <div>
-                  <label style={labelStyle}>Paid by / Received from</label>
-                  <select value={form.person} onChange={(e) => updateForm("person", e.target.value)} style={inputStyle}>
-                    {PEOPLE.map((person) => <option key={person} value={person}>{person || "Not specified"}</option>)}
+                    <option value="">— Category chuno —</option>
+                    {CATEGORIES.expense.map((category) => <option key={category} value={category}>{category}</option>)}
                   </select>
                 </div>
+                )}
 
+                {["capital_contribution","founder_loan","founder_withdrawal"].includes(form.type) && (
                 <div>
-                  <label style={labelStyle}>Payment Method *</label>
+                  <label style={labelStyle}>Founder kaun? *</label>
+                  <select required value={form.person} onChange={(e) => updateForm("person", e.target.value)} style={inputStyle}>
+                    <option value="">— Mayank ya Krishna chuno —</option>
+                    <option value="Mayank">Mayank</option>
+                    <option value="Krishna">Krishna</option>
+                  </select>
+                </div>
+                )}
+
+                {form.type !== "transfer" && (
+                <div>
+                  <label style={labelStyle}>Paisa kahan se gaya / kahan aaya? *</label>
                   <select required value={form.paymentMethod} onChange={(e) => updateForm("paymentMethod", e.target.value)} style={inputStyle}>
-                    {METHODS.map((method) => <option key={method} value={method}>{method}</option>)}
+                    <option value="">— Cash / UPI / Bank chuno —</option>
+                    <option value="Cash">Cash (galla)</option>
+                    <option value="UPI">UPI (bank me)</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Card">Card (bank me)</option>
+                    <option value="Other">Other (bank me)</option>
                   </select>
+                  <small style={{ color: "#6b7280" }}>Cash = galla, baaki sab bank khaate me ginna jayega.</small>
                 </div>
-
+                )}
+                {form.type === "transfer" && (
                 <div>
-                  <label style={labelStyle}>Kahan se gaya / kahan aaya *</label>
+                  <label style={labelStyle}>Kahan se nikala? *</label>
                   <select required value={form.account} onChange={(e) => updateForm("account", e.target.value)} style={inputStyle}>
                     {ACCOUNTS.map((account) => <option key={account} value={account}>{account}</option>)}
                   </select>
-                  <small style={{ color: "#6b7280" }}>
-                    Cash payments use Cash. Digital payments use Bank.
-                  </small>
                 </div>
+                )}
 
                 {form.type === "transfer" && (
                   <div>
@@ -958,13 +977,13 @@ const saveTransaction = async (event) => {
                 )}
 
                 <div>
-                  <label style={labelStyle}>Reference / Bill Number</label>
+                  <label style={labelStyle}>Bill / Reference number (ho toh)</label>
                   <input value={form.reference} onChange={(e) => updateForm("reference", e.target.value)} placeholder="Optional reference" style={inputStyle} />
                 </div>
 
                 <div style={{ gridColumn: "1 / -1" }}>
-                  <label style={labelStyle}>Description / Notes</label>
-                  <textarea rows={3} value={form.description} onChange={(e) => updateForm("description", e.target.value)} placeholder="What was the money used for or received against?" style={{ ...inputStyle, resize: "vertical" }} />
+                  <label style={labelStyle}>Note (kis liye tha)</label>
+                  <textarea rows={3} value={form.description} onChange={(e) => updateForm("description", e.target.value)} placeholder="Jaise: dukaan ka kiraya, packing ka saaman..." style={{ ...inputStyle, resize: "vertical" }} />
                 </div>
               </div>
 
@@ -982,8 +1001,8 @@ const saveTransaction = async (event) => {
               <div style={{ marginTop: 14, fontWeight: 700, color: ["expense","founder_withdrawal","inventory_purchase","supplier_payment","customer_refund","other_outflow"].includes(form.type) ? "#b91c1c" : "#166534" }}>
                 {form.type === "transfer" ? "Cash ↔ Bank transfer (profit par asar nahi)" :
                  ["expense","founder_withdrawal","inventory_purchase","supplier_payment","customer_refund","other_outflow"].includes(form.type)
-                   ? `Money OUT — ${form.account} se ₹${form.amount || 0} jayega`
-                   : `Money IN — ${form.account} me ₹${form.amount || 0} aayega`}
+                   ? `Money OUT — ${form.paymentMethod || "—"} se ₹${form.amount || 0} jayega`
+                   : `Money IN — ${form.paymentMethod || "—"} me ₹${form.amount || 0} aayega`}
               </div>
               <button type="submit" disabled={saving} style={{
                 marginTop: 16,
@@ -995,7 +1014,7 @@ const saveTransaction = async (event) => {
                 fontWeight: 650,
                 cursor: saving ? "wait" : "pointer",
               }}>
-                {saving ? "Saving..." : "Save Transaction"}
+                {saving ? "Save ho raha hai..." : "Save karo"}
               </button>
             </form>
           )}

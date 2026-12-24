@@ -217,8 +217,18 @@ export async function GET() {
                     0
                 );
 
+        const matchHistoryDocs = await SilverMatch.find({})
+            .sort({ matchDate: -1, createdAt: -1 })
+            .limit(100)
+            .lean();
+        const historySaleIds = [...new Set(matchHistoryDocs.map(m=>String(m.saleId)))];
+        const historySales = historySaleIds.length ? await Sale.find({_id:{$in:historySaleIds}}).select("_id billNumber").lean() : [];
+        const historyBill = new Map(historySales.map(sale=>[String(sale._id), sale.billNumber]));
+        const matchHistory = matchHistoryDocs.map(m=>({...m, _id:String(m._id), saleId:String(m.saleId), pieceId:String(m.pieceId), saleLedgerEntryId:String(m.saleLedgerEntryId), replacementLedgerEntryId:String(m.replacementLedgerEntryId), billNumber: historyBill.get(String(m.saleId)) || ""}));
+
         return NextResponse.json({
             success: true,
+            matchHistory,
             summary: {
                 unmatchedSalesCount: unmatchedSales.length,
                 replacementEntriesCount:

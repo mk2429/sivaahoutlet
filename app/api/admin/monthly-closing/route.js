@@ -932,6 +932,43 @@ export async function GET(request) {
                 "Confirmed silver adjustments are counted in the month of matching. Provisional adjustment estimates this month's unmatched sold grams using the current silver rate. Provisional figures are estimates, not confirmed profit.",
         };
 
+        // Reconciliation: acquisition-cost inventory vs replacement-cost profit.
+        // Replacement cost (sale-day rate + labour + ₹50 packaging) is NOT
+        // acquisition COGS, so Purchases - ReplacementCost != Closing Inventory.
+        // Closing inventory is valued at actual acquisition cost of in-stock
+        // pieces; acquisition COGS is actual cost of sold pieces. Silver
+        // adjustment is added once to operating margin (never to inventory).
+        const monthPurchases = await OutletPurchase.find({ isVoided: { $ne: true }, status: "received", purchaseDate: dateFilter }).select("totalCostPaise outstandingPaise supplierName").lean();
+        const purchasesPaise = monthPurchases.reduce((t,x)=>t+Number(x.totalCostPaise||0),0);
+        let acquisitionCogsPaise = 0; let acquisitionMissing = 0;
+        for (const sale of sales) for (const item of sale.items || []) {
+            const acq = item.actualAcquisitionCost ?? item.calculatedSourceCost;
+            if (acq == null || !Number.isFinite(Number(acq))) { acquisitionMissing += 1; continue; }
+            acquisitionCogsPaise += moneyToPaise(acq);
+        }
+        const allProductsForInventory = await Product.find({}).select("pieces").lean();
+        let closingInventoryPaise = 0; let inventoryMissing = 0;
+        for (const product of allProductsForInventory) for (const piece of product.pieces || []) {
+            if (piece.status !== "inStock") continue;
+            const acq = piece.actualAcquisitionCost ?? piece.calculatedSourceCost;
+            if (acq == null || !Number.isFinite(Number(acq))) { inventoryMissing += 1; continue; }
+            closingInventoryPaise += moneyToPaise(acq);
+        }
+        const founderCapitalSplit = ["Mayank","Krishna"].map(person=>({ person, amount: paiseToRupees(transactions.filter(tx=>tx.type==="capital_contribution" && tx.person===person).reduce((t,tx)=>t+getAmountPaise(tx),0)) }));
+        const founderCapitalPaise = founderCapitalSplit.reduce((t,x)=>t+moneyToPaise(x.amount),0);
+        const reconciliation = {
+            purchases: paiseToRupees(purchasesPaise),
+            acquisitionCogs: paiseToRupees(acquisitionCogsPaise),
+            acquisitionCostMissingItems: acquisitionMissing,
+            closingInventoryAtAcquisitionCost: paiseToRupees(closingInventoryPaise),
+            inventoryCostMissingPieces: inventoryMissing,
+            replacementCost: profit.replacementCost,
+            founderCapitalSplit,
+            founderCapital: paiseToRupees(founderCapitalPaise),
+            assetsCashBankInventory: paiseToRupees(closing.cashPaise + closing.bankPaise + closingInventoryPaise),
+            note: "Closing inventory = in-stock pieces at actual acquisition cost. Replacement cost uses sale-day silver rate + labour + packaging, so Purchases - Replacement Cost will not equal Closing Inventory; use Acquisition COGS for inventory movement. Silver adjustment is counted once in confirmed profit and is not deducted from inventory/assets again. Assets - Founder Capital also includes supplier due, opening balances, withdrawals/loans and packaging, so it is not by itself net profit.",
+        };
+
         // ====================================================
         // RESPONSE
         // ====================================================
@@ -999,6 +1036,7 @@ export async function GET(request) {
             },
 
             profit,
+            reconciliation,
 
             // One-page month record extras: supplier due + live stock.
             supplierDue: await (async () => {

@@ -228,7 +228,7 @@ export default function AdminDashboard() {
                       ? "Loading..."
                       : "—"}
                   </h3>
-                  <p>Completed bills · Today</p>
+                  <p>Completed bills · Today{dashboardStats && Number(dashboardStats.todaySales)===0 && dashboardStats.lastSale ? ` · Last sale: ${dashboardStats.lastSale.billNumber} ₹${Number(dashboardStats.lastSale.netAmount).toLocaleString("en-IN")} (${new Date(dashboardStats.lastSale.createdAt).toLocaleDateString("en-IN")})` : dashboardStats?.yesterdayBills ? ` · Yesterday: ₹${Number(dashboardStats.yesterdaySales).toLocaleString("en-IN")}` : ""}</p>
                 </article>
 
                 <article className="stat-card">

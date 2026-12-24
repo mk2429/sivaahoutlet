@@ -73,8 +73,11 @@ function validateBody(body) {
     throw new Error("Founders must be provided as an array.");
   }
 
-  result.founders = body.founders.map((founder) => ({
-    founder: founder.founder,
+  // Founders are always Mayank and Krishna — never the brand/supplier name.
+  result.founders = ["Mayank", "Krishna"].map((name) => {
+    const founder = body.founders.find((f) => f.founder === name) || {};
+    return {
+    founder: name,
     capitalContributed: toPaise(
       founder.capitalContributed ?? 0,
       `${founder.founder} capital contributed`
@@ -88,7 +91,8 @@ function validateBody(body) {
       `${founder.founder} loan outstanding`
     ) / 100,
     notes: String(founder.notes || "").trim(),
-  }));
+    };
+  });
 
   result.verificationNotes = String(body.verificationNotes || "").trim();
   result.sourceReferences = Array.isArray(body.sourceReferences)
