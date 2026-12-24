@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
+import { cookies } from "next/headers";
+import { verifyAdminToken } from "../../../../../lib/admin-auth";
 import dbConnect from "@/lib/db"; // adjust to your DB connection import
 import Product from "@/app/models/Product"; // adjust to your Product model path
 
@@ -71,6 +73,7 @@ function makeSlug(text) {
 }
 
 export async function POST(request) {
+  const _c=await cookies(); if(!verifyAdminToken(_c.get("sivaah_admin_access")?.value)) return Response.json({error:"Unauthorized"},{status:401});
   try {
     await dbConnect();
 

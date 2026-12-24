@@ -432,18 +432,18 @@ export async function GET(request) {
             const amountPaidPaise = moneyToPaise(sale.amountPaid);
             const netAmountPaise = moneyToPaise(sale.netAmount);
 
-            if (Math.abs(amountPaidPaise - netAmountPaise) > 1) {
+            // Partial / exchange / wallet bills: cash actually received still
+            // counts. Only flag a genuine unexplained due as an issue.
+            const creditPaise = moneyToPaise(sale.replacementCredit) + moneyToPaise(sale.walletUsed);
+            const unexplainedPaise = netAmountPaise - amountPaidPaise - creditPaise;
+            if (unexplainedPaise > 1) {
                 salesWithPaymentIssues.push({
                     billNumber: sale.billNumber,
-                    reason: "Sale is not fully paid.",
+                    reason: "Customer due baaki hai (partial payment).",
                     netAmount: Number(sale.netAmount) || 0,
                     amountPaid: Number(sale.amountPaid) || 0,
-                    difference: paiseToRupees(
-                        netAmountPaise - amountPaidPaise
-                    ),
+                    difference: paiseToRupees(unexplainedPaise),
                 });
-
-                continue;
             }
 
             const payments = getSalesPayments(sale);

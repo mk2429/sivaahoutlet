@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { verifyAdminToken } from "../../../../lib/admin-auth";
 import mongoose from "mongoose";
 
 import connectDB from "../../../../lib/db";
@@ -70,7 +72,9 @@ async function getOrCreateWholesaleCustomer(session = null) {
   );
 }
 
+async function isAuthorized(){const c=await cookies();return verifyAdminToken(c.get("sivaah_admin_access")?.value);}
 export async function GET() {
+  if(!(await isAuthorized())) return error("Unauthorized",401);
   try {
     await connectDB();
 
@@ -108,6 +112,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  if(!(await isAuthorized())) return error("Unauthorized",401);
   let session;
 
   try {

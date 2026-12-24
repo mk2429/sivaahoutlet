@@ -110,12 +110,12 @@ const PurchasePaymentSchema = new mongoose.Schema(
     },
     method: {
       type: String,
-      enum: ["Cash", "UPI", "Bank Transfer", "Card", "Other"],
+      enum: ["Cash", "UPI", "Bank Transfer", "Card", "Other", "Silver"],
       required: true,
     },
     account: {
       type: String,
-      enum: ["Cash", "Bank", "UPI", "Card", "Other"],
+      enum: ["Cash", "Bank", "UPI", "Card", "Other", "Founder"],
       required: true,
     },
     // founder = Mayank/Krishna paid personally (split half-half in their
