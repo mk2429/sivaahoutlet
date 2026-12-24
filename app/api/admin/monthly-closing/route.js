@@ -318,15 +318,14 @@ export async function GET(request) {
             }).lean();
 
             if (!previousMonthClose) {
-                return NextResponse.json(
-                    {
-                        success: false,
-                        message: `Close ${previousMonthKey} before starting ${monthKey}.`,
-                    },
-                    { status: 409 }
-                );
-            }
-
+                // Preview must still show the current month even when the
+                // previous month is not closed yet. Opening is shown as
+                // zero with a clear warning; formal closing stays blocked
+                // until the previous month is closed (POST checks).
+                opening = { cashPaise: 0, bankPaise: 0, silverGrams: 0 };
+                openingVerification = { verified: false, silverCountVerified: false };
+                openingSource = "previous_month_not_closed";
+            } else {
             opening = {
                 cashPaise: Number(
                     previousMonthClose.closing.cashPaise || 0
@@ -347,6 +346,7 @@ export async function GET(request) {
             };
 
             openingSource = "previous_month_close";
+            }
         }
 
         // ====================================================
@@ -1027,7 +1027,9 @@ export async function GET(request) {
             })(),
 
             warning:
-                openingSource === "system_zero_baseline"
+                openingSource === "previous_month_not_closed"
+                    ? "Previous month is not closed yet, so opening is shown as zero. This month's sales, collection, expenses, profit, stock and supplier due below are live. Close the previous month to lock opening balances."
+                    : openingSource === "system_zero_baseline"
                     ? TESTING_MODE
                         ? "TESTING MODE: October uses a system-generated zero opening baseline from October 27. These test balances must not be used as actual live opening balances."
                         : "Cash and bank use a system-generated zero opening baseline. Physical opening silver must be verified before formal closing."

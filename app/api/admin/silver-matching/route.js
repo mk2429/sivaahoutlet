@@ -34,6 +34,15 @@ function fromMilligrams(value) {
     return Number((value / 1000).toFixed(3));
 }
 
+// Calendar day in India time. Same-day rule: stock received on the
+// same day as a sale can replace that sale, whatever the time order.
+function indiaDayKey(date) {
+    return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date(date));
+}
+
 export async function GET() {
     if (!(await authorized())) {
         return error("Unauthorized", 401);
@@ -226,7 +235,7 @@ export async function GET() {
             },
             unmatchedSales,
             availableReplacementStock,
-            note: "Read-only preview. No silver matches have been created or modified.",
+            note: "Same-day rule: stock received on the same day as a sale can match that sale. Read-only preview; no matches created yet.",
         });
     } catch (e) {
         console.error("Silver matching GET error:", e);
@@ -446,16 +455,16 @@ export async function POST() {
                 });
             }
 
-            // Sales come before receipts if timestamps are identical.
+            // Same-day rule: within one calendar day (India time) sales
+            // enter the queue before receipts, so stock received that
+            // day can match that day's sale even if it arrived earlier
+            // in the day. Receipts from earlier days still cannot match
+            // later sales: their leftover is not carried forward.
             events.sort((a, b) => {
-                const dateDifference =
-                    a.date.getTime() - b.date.getTime();
-
-                if (dateDifference !== 0) return dateDifference;
-
-                if (a.type === b.type) return 0;
-
-                return a.type === "sale" ? -1 : 1;
+                const dayDifference = indiaDayKey(a.date).localeCompare(indiaDayKey(b.date));
+                if (dayDifference !== 0) return dayDifference;
+                if (a.type !== b.type) return a.type === "sale" ? -1 : 1;
+                return a.date.getTime() - b.date.getTime();
             });
 
             // 5. FIFO allocation.
@@ -518,7 +527,7 @@ export async function POST() {
                         matchDate: event.date,
                         status: "confirmed",
                         createdBy: "admin",
-                        notes: "Automatic chronological FIFO matching",
+                        notes: "Automatic FIFO matching (same-day receipts eligible)",
                     });
 
                     saleEvent.remainingMg -= matchedMg;

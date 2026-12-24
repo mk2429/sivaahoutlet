@@ -492,6 +492,23 @@ setPhysicalBank(
                 </div>
             ) : preview ? (
                 <>
+                    <Section title="Month record (live)">
+                        <div style={styles.metrics}>
+                            <Metric label="SALES (BILLED)" value={money(profitSales)} />
+                            <Metric label="MONEY COLLECTED" value={money(movement.salesCollected)} />
+                            <Metric label="EXPENSES" value={money(profit.operatingExpenses)} />
+                            <Metric label="PROFIT (CONFIRMED)" value={money(confirmedProfit)} />
+                            <Metric label="SILVER MATCHING +/-" value={money(silverAdjustment.confirmed)} />
+                            <Metric label="CASH IN HAND" value={money(preview.closing?.cash)} />
+                            <Metric label="BANK" value={money(preview.closing?.bank)} />
+                            <Metric label="STOCK NOW" value={preview.stockNow ? `${preview.stockNow.pieces} pcs · ${grams(preview.stockNow.grams)}` : "—"} />
+                            <Metric label="SUPPLIER DUE" value={money(preview.supplierDue?.total)} />
+                        </div>
+                        {preview.openingSource === "previous_month_not_closed" && (
+                            <p style={styles.helper}>Previous month is not closed yet — opening is shown as zero. Close the previous month to lock opening; this month's figures above are live.</p>
+                        )}
+                    </Section>
+
                     <Section title="Live closing balances">
                         <div style={styles.metrics}>
                             <Metric
