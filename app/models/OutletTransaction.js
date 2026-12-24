@@ -159,6 +159,9 @@ const OutletTransactionSchema = new mongoose.Schema(
       enum: PROFIT_TREATMENTS,
     },
 
+    paymentSource: { type: String, enum: ["founder", "outlet", ""], default: "" },
+    silverGrams: { type: Number, default: 0, min: 0 },
+    silverRatePerGram: { type: Number, default: 0, min: 0 },
     reference: {
       type: String,
       trim: true,

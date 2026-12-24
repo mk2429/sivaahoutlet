@@ -213,6 +213,8 @@ const SaleSchema = new mongoose.Schema(
 
     salespersonName: { type: String, default: "" },
 
+    cancellationReason: { type: String, trim: true, maxlength: 500, default: "" },
+    cancelledAt: { type: Date, default: null },
     status: {
       type: String,
       enum: ["completed", "cancelled"],

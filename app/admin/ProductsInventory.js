@@ -115,7 +115,7 @@ const inputClass =
 
 const labelClass = "block text-sm font-medium text-gray-700";
 
-const paymentMethods = ["Cash", "UPI", "Bank Transfer", "Card", "Other"];
+const paymentMethods = ["Cash", "UPI", "Bank Transfer", "Card", "Silver", "Other"];
 
 const commonCategories = [
   "Pendants",
@@ -140,7 +140,7 @@ export default function ProductsInventory() {
   const [billSilverRate, setBillSilverRate] = useState("");
 
   const [purchase, setPurchase] = useState(emptyPurchase());
-  const [payments, setPayments] = useState([{ method: "Cash", amount: "" }]);
+  const [payments, setPayments] = useState([{ method: "Cash", amount: "", source: "founder", silverGrams: "", silverRatePerGram: "" }]);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -396,7 +396,9 @@ export default function ProductsInventory() {
     const total = silver + labour + gst + transport + other;
 
     const paid = payments.reduce(
-      (sum, payment) => sum + (Number(payment.amount) || 0),
+      (sum, payment) => sum + (payment.method === "Silver"
+        ? (Number(payment.silverGrams) || 0) * (Number(payment.silverRatePerGram) || 0)
+        : Number(payment.amount) || 0),
       0
     );
 
@@ -560,7 +562,7 @@ export default function ProductsInventory() {
   }
 
   function addPayment() {
-    setPayments((previous) => [...previous, { method: "UPI", amount: "" }]);
+    setPayments((previous) => [...previous, { method: "UPI", amount: "", source: "founder", silverGrams: "", silverRatePerGram: "" }]);
   }
 
   function removePayment(index) {
@@ -732,6 +734,9 @@ export default function ProductsInventory() {
           payments: payments.map((payment) => ({
             method: payment.method,
             amount: Number(payment.amount) || 0,
+            source: payment.source || "outlet",
+            silverGrams: Number(payment.silverGrams) || 0,
+            silverRatePerGram: Number(payment.silverRatePerGram) || 0,
           })),
         },
       };
@@ -1382,6 +1387,23 @@ export default function ProductsInventory() {
                     />
                   </label>
 
+                  <label className={labelClass}>
+                    Paisa kisne diya?
+                    <select value={payment.source || "outlet"} onChange={(e) => updatePayment(index, "source", e.target.value)} className={inputClass}>
+                      <option value="founder">Founder ne diya (Mayank/Krishna aadha-aadha)</option>
+                      <option value="outlet">Outlet se gaya (cash/bank)</option>
+                    </select>
+                  </label>
+                  {payment.method === "Silver" && (
+                    <>
+                      <label className={labelClass}>Silver (gram)
+                        <input type="number" min="0" step="0.001" value={payment.silverGrams || ""} onChange={(e) => updatePayment(index, "silverGrams", e.target.value)} className={inputClass} />
+                      </label>
+                      <label className={labelClass}>Silver rate (₹/g)
+                        <input type="number" min="0" step="0.01" value={payment.silverRatePerGram || ""} onChange={(e) => updatePayment(index, "silverRatePerGram", e.target.value)} className={inputClass} />
+                      </label>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => removePayment(index)}

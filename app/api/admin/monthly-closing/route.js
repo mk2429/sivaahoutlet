@@ -12,6 +12,8 @@ import OutletTransaction from "../../../models/OutletTransaction";
 import Sale from "../../../models/Sale";
 import JewelleryLedger from "../../../models/JewelleryLedger";
 import SilverMatch from "../../../models/SilverMatch";
+import OutletPurchase from "../../../models/OutletPurchase";
+import Product from "../../../models/Product";
 
 // ============================================================
 // CONFIGURATION
@@ -982,6 +984,7 @@ export async function GET(request) {
                 silverLedgerEntries: silverEntries.length,
 
                 salesCollected: paiseToRupees(salesCollectedPaise),
+                expenses: paiseToRupees(operatingExpensesPaise),
 
                 unallocatedTransactionAmount: paiseToRupees(
                     unallocatedTransactionPaise
@@ -996,6 +999,32 @@ export async function GET(request) {
             },
 
             profit,
+
+            // One-page month record extras: supplier due + live stock.
+            supplierDue: await (async () => {
+                const purchases = await OutletPurchase.find({ isVoided: { $ne: true }, status: "received" }).select("outstandingPaise supplierName").lean();
+                const bySupplier = {};
+                let totalPaise = 0;
+                for (const purchase of purchases) {
+                    const due = Number(purchase.outstandingPaise || 0);
+                    totalPaise += due;
+                    const name = purchase.supplierName || "Supplier";
+                    bySupplier[name] = (bySupplier[name] || 0) + due;
+                }
+                return {
+                    total: paiseToRupees(totalPaise),
+                    bySupplier: Object.entries(bySupplier).map(([supplier, paise]) => ({ supplier, due: paiseToRupees(paise) })),
+                };
+            })(),
+
+            stockNow: await (async () => {
+                const products = await Product.find({}).select("pieces").lean();
+                let pieces = 0; let grams = 0;
+                for (const product of products) for (const piece of product.pieces || []) {
+                    if (piece.status === "inStock") { pieces += 1; grams += Number(piece.weight || 0); }
+                }
+                return { pieces, grams: roundGrams(grams) };
+            })(),
 
             warning:
                 openingSource === "system_zero_baseline"

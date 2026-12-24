@@ -118,6 +118,11 @@ const PurchasePaymentSchema = new mongoose.Schema(
       enum: ["Cash", "Bank", "UPI", "Card", "Other"],
       required: true,
     },
+    // founder = Mayank/Krishna paid personally (split half-half in their
+    // ledgers, outlet cash untouched); outlet = paid from outlet cash/bank.
+    source: { type: String, enum: ["founder", "outlet"], default: "outlet" },
+    silverGrams: { type: Number, default: 0, min: 0 },
+    silverRatePerGram: { type: Number, default: 0, min: 0 },
     amountPaise: {
       type: Number,
       required: true,

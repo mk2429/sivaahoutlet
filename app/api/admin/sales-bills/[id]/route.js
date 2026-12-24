@@ -55,6 +55,8 @@ export async function DELETE(request, { params }) {
 
         const body = await request.json();
         const suppliedCode = String(body.deleteCode || "");
+        const reason = String(body.reason || "").trim().slice(0, 500);
+        if (!reason) return NextResponse.json({ error: "Cancellation reason is required." }, { status: 400 });
 
         if (suppliedCode !== expectedCode) {
             return NextResponse.json(
@@ -165,7 +167,7 @@ export async function DELETE(request, { params }) {
                 {
                     $set: {
                         isVoided: true,
-                        voidReason: `Bill ${sale.billNumber} cancelled`,
+                        voidReason: `Bill ${sale.billNumber} cancelled: ${reason}`,
                     },
                 },
                 { session }
@@ -180,7 +182,7 @@ export async function DELETE(request, { params }) {
                 {
                     $set: {
                         status: "reversed",
-                        reversalReason: `Bill ${sale.billNumber} cancelled`,
+                        reversalReason: `Bill ${sale.billNumber} cancelled: ${reason}`,
                     },
                 },
                 { session }
@@ -188,6 +190,8 @@ export async function DELETE(request, { params }) {
 
             // 5. Cancel the sale instead of permanently deleting it.
             sale.status = "cancelled";
+            sale.cancellationReason = reason;
+            sale.cancelledAt = new Date();
             await sale.save({ session });
 
             result = {

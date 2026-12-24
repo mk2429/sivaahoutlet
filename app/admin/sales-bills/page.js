@@ -231,17 +231,19 @@ export default function SalesBillsPage() {
     const billNumber = sale.billNumber || sale._id;
 
     const confirmed = window.confirm(
-      `Permanently delete bill ${billNumber}?\n\nThe bill record will be removed and its jewellery stock will be restored. This action cannot be undone.`
+      `Cancel bill ${billNumber}?\n\nBill record audit ke liye rahega, stock restore hoga, entries reverse hongi.`
     );
 
     if (!confirmed) return;
 
     const deleteCode = window.prompt(
-      `Enter the admin delete code to delete bill ${billNumber}:`
+      `Enter the admin cancellation code to cancel bill ${billNumber}:`
     );
 
     if (deleteCode === null || !deleteCode.trim()) return;
 
+    const reason = window.prompt("Cancellation reason (required, audit ke liye):");
+    if (!reason || !reason.trim()) return;
     setDeletingId(sale._id);
     setError("");
     setMessage("");
@@ -252,14 +254,14 @@ export default function SalesBillsPage() {
         {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ deleteCode }),
+          body: JSON.stringify({ deleteCode, reason }),
         }
       );
 
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || "Could not delete bill.");
+        throw new Error(data.error || "Could not cancel bill.");
       }
 
       setSales((previous) =>
@@ -267,7 +269,7 @@ export default function SalesBillsPage() {
       );
       setMessage(data.message || "Bill deleted successfully.");
     } catch (err) {
-      setError(err.message || "Could not delete bill.");
+      setError(err.message || "Could not cancel bill.");
     } finally {
       setDeletingId("");
     }
@@ -555,7 +557,7 @@ export default function SalesBillsPage() {
                             disabled={deletingId === sale._id}
                             onClick={() => deleteBill(sale)}
                           >
-                            {deletingId === sale._id ? "Deleting..." : "Delete"}
+                            {deletingId === sale._id ? "Cancelling..." : "Cancel"}
                           </button>
                         </div>
                       </td>

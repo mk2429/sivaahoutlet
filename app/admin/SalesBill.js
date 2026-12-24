@@ -279,7 +279,7 @@ export default function SalesBills() {
     const billLabel = sale.billNumber || sale._id;
 
     const confirmed = window.confirm(
-      `Are you sure you want to delete bill ${billLabel}?\n\n` +
+      `Are you sure you want to cancel bill ${billLabel}?\n\n` +
         "This action will remove the bill and attempt to restore its sold stock. " +
         "Please verify the bill and stock before proceeding."
     );
@@ -287,16 +287,18 @@ export default function SalesBills() {
     if (!confirmed) return;
 
     const deleteCode = window.prompt(
-      "Enter the admin bill deletion code:"
+      "Enter the admin bill cancellation code:"
     );
 
     if (deleteCode === null) return;
 
     if (!deleteCode.trim()) {
-      setError("Deletion code is required.");
+      setError("Cancellation code is required.");
       return;
     }
 
+    const reason = window.prompt("Cancellation reason (required, audit ke liye):");
+    if (!reason || !reason.trim()) { setError("Cancellation reason is required."); return; }
     setDeletingId(sale._id);
     setError("");
     setMessage("");
@@ -309,7 +311,7 @@ export default function SalesBills() {
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ deleteCode }),
+          body: JSON.stringify({ deleteCode, reason }),
         }
       );
 
@@ -607,8 +609,8 @@ export default function SalesBills() {
                           className="text-sm font-medium text-red-600 hover:underline disabled:opacity-50"
                         >
                           {deletingId === sale._id
-                            ? "Deleting..."
-                            : "Delete Bill"}
+                            ? "Cancelling..."
+                            : "Cancel Bill"}
                         </button>
                       </div>
                     </td>
@@ -690,8 +692,8 @@ export default function SalesBills() {
                     className="text-sm font-medium text-red-600 hover:underline disabled:opacity-50"
                   >
                     {deletingId === sale._id
-                      ? "Deleting..."
-                      : "Delete Bill"}
+                      ? "Cancelling..."
+                      : "Cancel Bill"}
                   </button>
                 </div>
               </article>

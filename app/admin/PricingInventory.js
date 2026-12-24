@@ -279,7 +279,7 @@ export default function PricingInventory() {
                   <th className="px-4 py-3">Batch &amp; Making Cost</th>
                   <th className="px-4 py-3 text-right">SP</th>
                   <th className="px-4 py-3 text-right">
-                    SP After 15% Discount
+                    SP After 20% Discount
                   </th>
                   <th className="px-4 py-3 text-right">
                     CP Today
@@ -422,7 +422,7 @@ export default function PricingInventory() {
                   <div className="grid grid-cols-2 gap-3">
                     <MobilePrice label="SP" value={item.sp} />
                     <MobilePrice
-                      label="SP after 15% discount"
+                      label="SP after 20% discount"
                       value={item.spAfterDiscount}
                     />
                     <MobilePrice
