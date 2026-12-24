@@ -503,6 +503,7 @@ setPhysicalBank(
                             <Metric label="BANK" value={money(preview.closing?.bank)} />
                             <Metric label="STOCK NOW" value={preview.stockNow ? `${preview.stockNow.pieces} pcs · ${grams(preview.stockNow.grams)}` : "—"} />
                             <Metric label="SUPPLIER DUE" value={money(preview.supplierDue?.total)} />
+                            <Metric label="FOUNDER KO DENA HAI (PAYABLE)" value={money(preview.reconciliation?.founderPayable)} />
                         </div>
                         {preview.openingSource === "previous_month_not_closed" && (
                             <p style={styles.helper}>Previous month is not closed yet — opening is shown as zero. Close the previous month to lock opening; this month's figures above are live.</p>
@@ -517,6 +518,9 @@ setPhysicalBank(
                             <Metric label="REPLACEMENT COST (SALE-DAY RATE + PACKAGING)" value={money(preview.reconciliation?.replacementCost)} />
                             {(preview.reconciliation?.founderCapitalSplit || []).map(f => (
                                 <Metric key={f.person} label={`FOUNDER CAPITAL — ${f.person.toUpperCase()}`} value={money(f.amount)} />
+                            ))}
+                            {(preview.reconciliation?.founderPayableSplit || []).map(f => (
+                                <Metric key={`pay-${f.person}`} label={`FOUNDER PAYABLE — ${f.person.toUpperCase()}`} value={money(f.amount)} />
                             ))}
                             <Metric label="ASSETS (CASH+BANK+INVENTORY)" value={money(preview.reconciliation?.assetsCashBankInventory)} />
                         </div>

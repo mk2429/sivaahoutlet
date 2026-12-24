@@ -14,7 +14,7 @@ const TRANSACTION_TYPES = [
   "transfer",
 ];
 
-const ACCOUNTS = ["Cash", "Bank", "UPI", "Card", "Other"];
+const ACCOUNTS = ["Cash", "Bank", "UPI", "Card", "Other", "Founder"];
 
 const PAYMENT_METHODS = [
   "Cash",

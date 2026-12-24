@@ -520,6 +520,11 @@ export async function GET(request) {
                 continue;
             }
 
+            // Founder-paid expense: outlet cash/bank untouched, founder payable.
+            if (tx.account === "Founder" || tx.paymentSource === "founder") {
+                continue;
+            }
+
             const account = accountType(tx.account);
 
             if (!account) {
@@ -956,6 +961,8 @@ export async function GET(request) {
         }
         const founderCapitalSplit = ["Mayank","Krishna"].map(person=>({ person, amount: paiseToRupees(transactions.filter(tx=>tx.type==="capital_contribution" && tx.person===person).reduce((t,tx)=>t+getAmountPaise(tx),0)) }));
         const founderCapitalPaise = founderCapitalSplit.reduce((t,x)=>t+moneyToPaise(x.amount),0);
+        const founderPayableSplit = ["Mayank","Krishna"].map(person=>({ person, amount: paiseToRupees(transactions.filter(tx=>tx.person===person && (tx.type==="founder_loan" || (tx.type==="expense" && (tx.paymentSource==="founder" || tx.account==="Founder")))).reduce((t,tx)=>t+getAmountPaise(tx),0)) }));
+        const founderPayablePaise = founderPayableSplit.reduce((t,x)=>t+moneyToPaise(x.amount),0);
         const reconciliation = {
             purchases: paiseToRupees(purchasesPaise),
             acquisitionCogs: paiseToRupees(acquisitionCogsPaise),
@@ -965,6 +972,8 @@ export async function GET(request) {
             replacementCost: profit.replacementCost,
             founderCapitalSplit,
             founderCapital: paiseToRupees(founderCapitalPaise),
+            founderPayableSplit,
+            founderPayable: paiseToRupees(founderPayablePaise),
             assetsCashBankInventory: paiseToRupees(closing.cashPaise + closing.bankPaise + closingInventoryPaise),
             note: "Closing inventory = in-stock pieces at actual acquisition cost. Replacement cost uses sale-day silver rate + labour + packaging, so Purchases - Replacement Cost will not equal Closing Inventory; use Acquisition COGS for inventory movement. Silver adjustment is counted once in confirmed profit and is not deducted from inventory/assets again. Assets - Founder Capital also includes supplier due, opening balances, withdrawals/loans and packaging, so it is not by itself net profit.",
         };

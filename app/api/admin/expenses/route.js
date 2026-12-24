@@ -23,6 +23,7 @@ const TYPES = {
 };
 
 const ACCOUNTS = ["Cash", "Bank"];
+const FOUNDERS = ["Mayank", "Krishna"];
 
 const METHODS = [
   "Cash",
@@ -432,8 +433,29 @@ export async function GET(request) {
           ),
           (t) => t.amount
         ),
+
+        // Business expense founder ne apni jeb se diya: outlet cash/bank
+        // untouched, lekin business ko founder ko paisa dena hai (payable).
+        expensesPaidFromPocket: sum(
+          periodTransactions.filter(
+            (t) =>
+              t.type === "expense" &&
+              t.person === person &&
+              (t.paymentSource === "founder" || t.account === "Founder")
+          ),
+          (t) => t.amount
+        ),
       })
     );
+
+    for (const founder of founderSummary) {
+      founder.payableToFounder =
+        founder.loansGiven + founder.expensesPaidFromPocket;
+      founder.netFounderBalance =
+        founder.capitalAdded +
+        founder.payableToFounder -
+        founder.withdrawals;
+    }
 
     return NextResponse.json({
       success: true,
@@ -448,6 +470,8 @@ export async function GET(request) {
         capitalAdded,
         founderLoans,
         founderWithdrawals,
+        founderExpensesPaid: sum(founderSummary, (f) => f.expensesPaidFromPocket),
+        founderPayable: sum(founderSummary, (f) => f.payableToFounder),
         inventoryPurchases,
         supplierPayments,
         otherIncome,
@@ -580,11 +604,14 @@ export async function POST(request) {
       return errorResponse("Invalid person");
     }
 
+    const founderPaidExpense =
+      type === "expense" && FOUNDERS.includes(person);
+
     if (!METHODS.includes(paymentMethod)) {
       return errorResponse("Invalid payment method");
     }
 
-    if (!ACCOUNTS.includes(account)) {
+    if (!founderPaidExpense && !ACCOUNTS.includes(account)) {
       return errorResponse("Account must be Cash or Bank");
     }
 
@@ -624,8 +651,10 @@ export async function POST(request) {
       category: String(category).trim(),
       description: String(description).trim(),
       person,
-      paymentMethod,
-      account,
+      paymentMethod: founderPaidExpense ? "Other" : paymentMethod,
+      // Founder ki jeb se gaya paisa outlet Cash/Bank ko haath nahi lagata.
+      account: founderPaidExpense ? "Founder" : account,
+      paymentSource: founderPaidExpense ? "founder" : "outlet",
       direction: config.direction,
       profitTreatment: config.treatment,
       reference: String(reference).trim(),
