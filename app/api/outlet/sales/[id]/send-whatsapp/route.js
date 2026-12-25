@@ -1,35 +1,63 @@
 import { NextResponse } from "next/server";
+import mongoose from "mongoose";
+import connectDB from "../../../../../../lib/db";
+import { hasOutletAccess } from "../../../../../../lib/outlet-auth";
+import Sale from "../../../../../models/Sale";
 import { uploadWhatsAppMedia, sendWhatsAppInvoice } from "@/lib/sivaahWhatsappService";
 
+// WhatsApp invoice sirf bill par saved customer number par jayega.
+// Client jo number bheje us par bharosa nahi — spam/abuse band.
 export async function POST(request, { params }) {
   try {
-    const formData = await request.formData();
-    const pdfFile = formData.get("file");
-    const customerPhone = formData.get("customerPhone");
-    const customerName = formData.get("customerName");
-    const invoiceNo = formData.get("invoiceNo");
-    const totalPaid = formData.get("totalPaid");
-
-    if (!pdfFile || !customerPhone) {
+    if (!(await hasOutletAccess())) {
       return NextResponse.json(
-        { error: "Invoice PDF file and customer WhatsApp number are required." },
+        { error: "Outlet PIN chahiye. /outlet-access par PIN daalo." },
+        { status: 401 }
+      );
+    }
+    const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid invoice ID." }, { status: 400 });
+    }
+
+    await connectDB();
+    const sale = await Sale.findById(id).lean();
+    if (!sale) {
+      return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
+    }
+    if (sale.status === "cancelled") {
+      return NextResponse.json(
+        { error: "Cancelled bill WhatsApp par nahi bhejna." },
+        { status: 409 }
+      );
+    }
+
+    const customerPhone = String(sale.customerSnapshot?.whatsappNumber || "").replace(/\D/g, "");
+    if (customerPhone.length < 10) {
+      return NextResponse.json(
+        { error: "Bill par customer ka sahi WhatsApp number nahi hai." },
         { status: 400 }
       );
     }
 
-    const arrayBuffer = await pdfFile.arrayBuffer();
-    const pdfBuffer = Buffer.from(arrayBuffer);
-    const filename = `${invoiceNo || params.id || "Sivaah-Invoice"}.pdf`;
+    const formData = await request.formData();
+    const pdfFile = formData.get("file");
+    if (!pdfFile) {
+      return NextResponse.json(
+        { error: "Invoice PDF file is required." },
+        { status: 400 }
+      );
+    }
 
-    // 1. Upload PDF directly to Meta WhatsApp Cloud API
+    const pdfBuffer = Buffer.from(await pdfFile.arrayBuffer());
+    const filename = `${sale.billNumber || "Sivaah-Invoice"}.pdf`;
+
     const mediaId = await uploadWhatsAppMedia(pdfBuffer, filename);
-
-    // 2. Send invoice template using the returned mediaId
     const waResponse = await sendWhatsAppInvoice({
       customerPhone,
-      customerName: customerName || "Customer",
-      invoiceNo: invoiceNo || params.id,
-      totalPaid: Number(totalPaid) || 0,
+      customerName: sale.customerSnapshot?.name || "Customer",
+      invoiceNo: sale.billNumber,
+      totalPaid: Number(sale.amountPaid) || 0,
       mediaId,
     });
 

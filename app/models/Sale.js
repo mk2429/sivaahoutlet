@@ -12,6 +12,29 @@ const PaymentLineSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// Har payment ki dated line: pehli payment bill ke din, due collection
+// baad me apni date ke saath. Cash/bank usi mahine me ginata hai jis
+// mahine paisa aaya — band mahina due collection se nahi badalta.
+const PaymentHistorySchema = new mongoose.Schema(
+  {
+    method: {
+      type: String,
+      enum: ["Cash", "UPI", "Card", "Bank Transfer", "Other"],
+      required: true,
+    },
+    amount: { type: Number, required: true, min: 0 },
+    date: { type: Date, required: true, default: Date.now },
+    kind: {
+      type: String,
+      enum: ["initial", "due_collection"],
+      default: "initial",
+    },
+    note: { type: String, default: "", trim: true, maxlength: 300 },
+    recordedBy: { type: String, default: "", trim: true },
+  },
+  { _id: true }
+);
+
 const ReplacedItemSnapshotSchema = new mongoose.Schema(
   {
     originalSaleId: {
@@ -173,6 +196,10 @@ const SaleSchema = new mongoose.Schema(
 
     // Bill-level totals: derived from individual pieces
     totalCostAtSale: { type: Number, default: 0, min: 0 },
+    // "ex_gst": profitAtSale snapshots GST ke bina hain (naye bills).
+    // "legacy": purane bills, profit me GST shamil tha — lib/profit.js
+    // padhte waqt GST ghata deta hai, data badla nahi jata.
+    profitBasis: { type: String, enum: ["legacy", "ex_gst"], default: "legacy" },
     returnedProfitReversed: { type: Number, default: 0 },
     profitAtSale: { type: Number, default: 0 },
 
@@ -210,6 +237,33 @@ const SaleSchema = new mongoose.Schema(
       type: [PaymentLineSchema],
       default: [],
     },
+
+    paymentHistory: {
+      type: [PaymentHistorySchema],
+      default: [],
+    },
+
+    // Exchange ka snapshot (bill par breakup dikhane ke liye).
+    // Poora record ExchangeEntry me hai.
+    exchangeDetails: {
+      entryNumber: { type: String, default: "" },
+      mode: { type: String, default: "" },
+      oldItemName: { type: String, default: "" },
+      oldWeight: { type: Number, default: 0 },
+      nonSilverWeight: { type: Number, default: 0 },
+      oldPurity: { type: Number, default: 92.5 },
+      creditGrams: { type: Number, default: 0 },
+      walletGramsUsed: { type: Number, default: 0 },
+      walletGramsCredited: { type: Number, default: 0 },
+      silverRate: { type: Number, default: 0 },
+      makingPerGram: { type: Number, default: 0 },
+      makingTotal: { type: Number, default: 0 },
+      balanceGrams: { type: Number, default: 0 },
+      balanceSilverValue: { type: Number, default: 0 },
+    },
+
+    refundAmount: { type: Number, default: 0, min: 0 },
+    refundedAt: { type: Date, default: null },
 
     salespersonName: { type: String, default: "" },
 

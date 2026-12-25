@@ -1,5 +1,6 @@
 
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "@/lib/outlet-auth";
 import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import Customer from "@/app/models/Customer";
@@ -9,6 +10,7 @@ function normalizePhone(value) {
 }
 
 export async function GET(_request, { params }) {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
   try {
     await connectDB();
 
@@ -47,6 +49,7 @@ export async function GET(_request, { params }) {
 }
 
 export async function PATCH(request, { params }) {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
   try {
     await connectDB();
 

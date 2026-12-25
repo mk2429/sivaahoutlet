@@ -21,6 +21,10 @@ const silverRateMoney = (value) =>
 
 async function fetchJson(url) {
   const response = await fetch(url, { cache: "no-store" });
+  if (response.status === 401) {
+    window.location.href = "/outlet-access";
+    throw new Error("Outlet PIN chahiye.");
+  }
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {

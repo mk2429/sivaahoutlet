@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "../../../../lib/outlet-auth";
 import mongoose from "mongoose";
 
 import connectDB from "../../../../lib/db";
@@ -27,6 +28,7 @@ function decodeBatch(batchId) {
 }
 
 export async function GET() {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
   try {
     await connectDB();
 

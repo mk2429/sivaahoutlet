@@ -559,15 +559,20 @@ const saveTransaction = async (event) => {
                   note="Not automatically an expense"
                 />
                 <Metric
-                  label="Estimated Product Profit"
+                  label="Gross Profit (GST ke bina)"
                   value={summary.estimatedProductProfit}
-                  note="Incomplete cost estimate"
+                  note="Sales GST ke bina − replacement cost"
                   color={summary.estimatedProductProfit < 0 ? "#b91c1c" : "#166534"}
                 />
                 <Metric
-                  label="Estimated Operating Result"
+                  label="GST Payable (sarkar ko dena)"
+                  value={summary.gstPayable}
+                  note="Profit me nahi gina jata"
+                />
+                <Metric
+                  label="Net Profit (silver adjustment ke bina)"
                   value={summary.estimatedOperatingResult}
-                  note="Not final net profit"
+                  note="Silver adjustment monthly closing me judta hai"
                   color={summary.estimatedOperatingResult < 0 ? "#b91c1c" : "#166534"}
                 />
               </div>

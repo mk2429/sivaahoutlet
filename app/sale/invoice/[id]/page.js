@@ -251,6 +251,14 @@ function InvoiceContent() {
       </div>
 
       <article className="inv-paper" ref={invoiceRef}>
+        {sale.status === "cancelled" && (
+          <div style={{ border: "3px solid #b91c1c", color: "#b91c1c", fontWeight: 800, fontSize: 28, textAlign: "center", padding: 10, marginBottom: 16, letterSpacing: 2 }}>
+            CANCELLED
+            <div style={{ fontSize: 13, fontWeight: 600, letterSpacing: 0 }}>
+              {sale.cancellationReason || ""} · Refund ₹{Math.round(Number(sale.refundAmount) || 0)}
+            </div>
+          </div>
+        )}
         <header className="inv-header">
           <div className="inv-brand">
             <img
@@ -547,7 +555,66 @@ function InvoiceContent() {
           </section>
         </div>
 
+        {sale.exchangeDetails?.entryNumber && (
+          <section
+            style={{
+              marginTop: "14px",
+              padding: "10px 12px",
+              border: "1px solid #e5e7eb",
+              borderRadius: "8px",
+              background: "#fafafa",
+              fontSize: "12px",
+              lineHeight: 1.7,
+            }}
+          >
+            <b>EXCHANGE HISAAB ({sale.exchangeDetails.entryNumber})</b>
+            <div>
+              Purana item: {sale.exchangeDetails.oldItemName} ·{" "}
+              {Number(sale.exchangeDetails.oldWeight || 0).toFixed(3)}g
+              {Number(sale.exchangeDetails.nonSilverWeight || 0) > 0
+                ? ` − non-silver ${Number(sale.exchangeDetails.nonSilverWeight).toFixed(3)}g`
+                : ""}{" "}
+              · Purity {sale.exchangeDetails.oldPurity}% → Credit{" "}
+              {Number(sale.exchangeDetails.creditGrams || 0).toFixed(3)}g pure silver
+              {Number(sale.exchangeDetails.walletGramsUsed || 0) > 0
+                ? ` + wallet ${Number(sale.exchangeDetails.walletGramsUsed).toFixed(3)}g`
+                : ""}
+            </div>
+            {sale.exchangeDetails.mode === "lifetime_exchange" && (
+              <div>
+                Making: {money(sale.exchangeDetails.makingTotal)} (₹
+                {sale.exchangeDetails.makingPerGram}/g full weight par) ·
+                Balance silver:{" "}
+                {Number(sale.exchangeDetails.balanceGrams || 0).toFixed(3)}g × ₹
+                {sale.exchangeDetails.silverRate} ={" "}
+                {money(sale.exchangeDetails.balanceSilverValue)} · GST alag se
+                bill me shamil hai.
+              </div>
+            )}
+            {Number(sale.exchangeDetails.walletGramsCredited || 0) > 0 && (
+              <div>
+                Bacha credit{" "}
+                {Number(sale.exchangeDetails.walletGramsCredited).toFixed(3)}g
+                wallet me carry forward hai (cash me nahi milega).
+              </div>
+            )}
+          </section>
+        )}
+
         <footer className="inv-footer">
+          <p style={{ fontWeight: 700 }}>
+            7 Days Exchange, Terms &amp; Conditions Apply
+          </p>
+          <p>6 Month Plating Warranty · Lifetime Replating ₹199/piece</p>
+          <p style={{ fontSize: "11px", lineHeight: 1.6 }}>
+            7 din ke andar bina pehna hua item original bill ke saath badla ja
+            sakta hai. Uske baad exchange par purane item ke pure silver ka
+            credit milta hai (925 par 92.5% — 10g par 9.25g); naye item ki
+            poori making + balance silver ki keemat aaj ke rate par + GST
+            lagega. Exchange credit cash me nahi milta aur transfer nahi hota;
+            bacha credit agli khareed me chalega. Exchange final hai, reverse
+            nahi hota. Poori policy: sivaah.in/offline-policies
+          </p>
           <p>Electronically generated invoice</p>
           <b>Thank you for choosing Sivaah.</b>
         </footer>

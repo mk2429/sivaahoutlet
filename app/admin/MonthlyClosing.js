@@ -494,7 +494,9 @@ setPhysicalBank(
                 <>
                     <Section title="Month record (live)">
                         <div style={styles.metrics}>
-                            <Metric label="SALES (BILLED)" value={money(profitSales)} />
+                            <Metric label="SALES BILLED (GST KE SAATH)" value={money(profit.billedInclGst)} />
+                            <Metric label="GST PAYABLE (SARKAR KO DENA)" value={money(profit.gstPayable)} />
+                            <Metric label="SALES (GST KE BINA)" value={money(profit.salesExGst)} />
                             <Metric label="MONEY COLLECTED" value={money(movement.salesCollected)} />
                             <Metric label="EXPENSES" value={money(profit.operatingExpenses)} />
                             <Metric label="PROFIT (CONFIRMED)" value={money(confirmedProfit)} />
@@ -588,12 +590,12 @@ setPhysicalBank(
                     <Section title="Profit summary">
                         <div style={styles.metrics}>
                             <Metric
-                                label="NET SALES"
+                                label="SALES (GST KE BINA)"
                                 value={money(profitSales)}
                             />
 
                             <Metric
-                                label="REPLACEMENT COST"
+                                label="REPLACEMENT COST (SALE-DAY RATE+MAKING+PACKAGING)"
                                 value={money(profit.replacementCost)}
                             />
                             <Metric
@@ -606,7 +608,7 @@ setPhysicalBank(
                                 value={money(silverAdjustment.provisional)}
                             />
                             <Metric
-                                label="OPERATING MARGIN"
+                                label="GROSS PROFIT (MAAL PAR MUNAFA)"
                                 value={money(profit.operatingMargin)}
                             />
 
@@ -616,7 +618,7 @@ setPhysicalBank(
                             />
 
                             <Metric
-                                label="CONFIRMED REAL PROFIT"
+                                label="NET PROFIT (CONFIRMED)"
                                 value={money(confirmedProfit)}
                             />
 

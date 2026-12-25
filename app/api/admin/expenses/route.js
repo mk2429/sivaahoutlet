@@ -6,6 +6,8 @@ import { verifyAdminToken } from "../../../../lib/admin-auth";
 import OutletTransaction from "../../../models/OutletTransaction";
 import Sale from "../../../models/Sale";
 import { monthLockError } from "../../../../lib/month-lock";
+import { profitSummary } from "../../../../lib/profit";
+import { paymentLines, paymentsInPeriod, collectionTotals as datedCollectionTotals } from "../../../../lib/payments";
 
 const BOOKS_START_DATE = new Date("2026-10-27T00:00:00.000+05:30");
 
@@ -184,6 +186,9 @@ function calculateManualAccountBalances(transactions) {
   };
 
   for (const transaction of transactions) {
+    // Due collection ka cash bill ki paymentHistory se ginata hai;
+    // sale_collection ledger entry sirf audit hai, do baar mat gino.
+    if (transaction.type === "sale_collection") continue;
     const amount = num(transaction.amount);
     const account = transaction.account;
 
@@ -283,16 +288,21 @@ export async function GET(request) {
         },
       }).lean(),
 
+      // Cash ke liye cancelled bills bhi: unki collection aayi thi,
+      // refund ledger entry se wapas jayegi — net zero, audit saaf.
       Sale.find({
-        status: "completed",
         createdAt: {
           $gte: BOOKS_START_DATE,
         },
       }).lean(),
     ]);
 
-    const periodCollections = collectionTotals(periodSales);
-    const lifetimeCollections = collectionTotals(allSales);
+    const periodCollections = datedCollectionTotals(
+      paymentsInPeriod(allSales, effectiveFrom, to || null)
+    );
+    const lifetimeCollections = datedCollectionTotals(
+      paymentsInPeriod(allSales, null, null)
+    );
 
     const manualBalances =
       calculateManualAccountBalances(allTransactions);
@@ -372,37 +382,13 @@ export async function GET(request) {
       (sale) => sale.balance
     );
 
-    // Profit uses permanent sale-time snapshots only.
-    // Historical acquisition/source costs are not used.
-    // GST is not deducted from profit.
-    let estimatedProductProfit = 0;
-    let salesWithUnknownCost = 0;
-
-    for (const sale of periodSales) {
-      for (const item of sale.items || []) {
-        const hasProfitSnapshot =
-          item.profitAtSale !== null &&
-          item.profitAtSale !== undefined &&
-          Number.isFinite(Number(item.profitAtSale));
-
-        const hasCostSnapshot =
-          item.costAtSale !== null &&
-          item.costAtSale !== undefined &&
-          Number.isFinite(Number(item.costAtSale));
-
-        if (hasProfitSnapshot) {
-          estimatedProductProfit += num(item.profitAtSale);
-        } else if (hasCostSnapshot) {
-          estimatedProductProfit +=
-            num(item.finalPrice) - num(item.costAtSale);
-        } else {
-          salesWithUnknownCost += 1;
-        }
-      }
-    }
-
-    estimatedProductProfit =
-      Math.round(estimatedProductProfit * 100) / 100;
+    // Ek hi profit definition (lib/profit.js): GST ke bina.
+    const periodProfit = profitSummary(periodSales, {
+      expenses,
+      otherIncome,
+    });
+    const estimatedProductProfit = periodProfit.grossProfit ?? 0;
+    const salesWithUnknownCost = periodProfit.missingCostItems;
 
     const founderSummary = ["Mayank", "Krishna"].map(
       (person) => ({
@@ -478,12 +464,12 @@ export async function GET(request) {
         otherIncome,
         refunds,
         estimatedProductProfit,
+        profitBreakdown: periodProfit,
+        gstPayable: periodProfit.gstPayable,
+        salesExGst: periodProfit.salesExGst,
 
         estimatedOperatingResult:
-          estimatedProductProfit +
-          otherIncome -
-          expenses -
-          refunds,
+          (periodProfit.netProfit ?? 0) - refunds,
 
         salesWithUnknownCost,
       },
@@ -496,7 +482,7 @@ export async function GET(request) {
       booksStartDate: "2026-10-27",
 
       note:
-        "Books begin on 27 October 2026. Sales collections are grouped by bill creation date because separate collection timestamps are not yet implemented. Verify opening balances before relying on Cash and Bank balances.",
+        "Books begin on 27 October 2026. Collections payment ki date par ginati hain (due collection apni date par). Profit GST ke bina hai, GST payable alag dikhta hai. Verify opening balances before relying on Cash and Bank balances.",
     });
   } catch (error) {
     console.error("Expenses GET error:", error);

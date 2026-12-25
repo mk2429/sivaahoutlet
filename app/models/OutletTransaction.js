@@ -9,6 +9,7 @@ const TRANSACTION_TYPES = [
   "supplier_payment",
   "other_income",
   "customer_refund",
+  "sale_collection",
   "other_outflow",
   "opening_balance",
   "transfer",

@@ -31,15 +31,9 @@ function displayDate(value) {
 }
 
 function getSaleProfit(sale) {
-  if (sale.profitAtSale != null) {
-    return Number(sale.profitAtSale) || 0;
-  }
-  if (sale.totalCostAtSale != null) {
-    return (
-      Number(sale.netAmount || 0) -
-      Number(sale.totalCostAtSale || 0) -
-      Number(sale.returnedProfitReversed || 0)
-    );
+  // Ek hi definition (server lib/profit.js): GST ke bina gross profit.
+  if (sale.profitBreakdown?.grossProfit != null) {
+    return Number(sale.profitBreakdown.grossProfit) || 0;
   }
   return 0;
 }
@@ -224,8 +218,59 @@ export default function SalesBillsPage() {
     0
   );
 
+  const totalSalesExGst = activeFilteredSales.reduce(
+    (sum, sale) => sum + Number(sale.profitBreakdown?.salesExGst || 0),
+    0
+  );
+  const totalGstPayable = activeFilteredSales.reduce(
+    (sum, sale) => sum + Number(sale.profitBreakdown?.gstPayable || 0),
+    0
+  );
   const overallMarginPct =
-    totalAmount > 0 ? (totalProfit / totalAmount) * 100 : 0;
+    totalSalesExGst > 0 ? (totalProfit / totalSalesExGst) * 100 : 0;
+
+  async function collectDue(sale) {
+    const due = Number(sale.balance || 0);
+    const amountText = window.prompt(
+      `Bill ${sale.billNumber} ka due ${money(due)} hai. Kitna paisa aaya?`,
+      String(due)
+    );
+    if (amountText === null) return;
+    const amount = Number(amountText);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > due) {
+      setError(`Amount ₹1 se ${money(due)} ke beech daalo.`);
+      return;
+    }
+    const method = window.prompt(
+      "Paisa kaise aaya? Cash / UPI / Card / Bank Transfer / Other",
+      "Cash"
+    );
+    if (method === null) return;
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const date = window.prompt("Collection date (YYYY-MM-DD)", today);
+    if (date === null) return;
+    setDeletingId(sale._id);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch(
+        `/api/admin/sales-bills/${encodeURIComponent(sale._id)}/collect-due`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ amount, method: method.trim(), date: date.trim() }),
+        }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Due collection nahi ho paya.");
+      setMessage(data.message);
+      await loadSales();
+    } catch (err) {
+      setError(err.message || "Due collection nahi ho paya.");
+    } finally {
+      setDeletingId("");
+    }
+  }
 
   async function deleteBill(sale) {
     const billNumber = sale.billNumber || sale._id;
@@ -264,9 +309,7 @@ export default function SalesBillsPage() {
         throw new Error(data.error || "Could not cancel bill.");
       }
 
-      setSales((previous) =>
-        previous.filter((item) => item._id !== sale._id)
-      );
+      await loadSales();
       setMessage(data.message || "Bill deleted successfully.");
     } catch (err) {
       setError(err.message || "Could not cancel bill.");
@@ -334,11 +377,11 @@ export default function SalesBillsPage() {
           <small>Sum of filtered invoice totals</small>
         </div>
         <div>
-          <span>Total Profit</span>
+          <span>Total Gross Profit (GST ke bina)</span>
           <strong style={{ color: totalProfit >= 0 ? "#15803d" : "#b91c1c" }}>
             {money(totalProfit)}
           </strong>
-          <small>{overallMarginPct.toFixed(1)}% overall margin</small>
+          <small>{overallMarginPct.toFixed(1)}% margin (GST ke bina sales par) · GST payable {money(totalGstPayable)}</small>
         </div>
       </section>
 
@@ -471,7 +514,7 @@ export default function SalesBillsPage() {
                   <th>Items &amp; Weight</th>
                   <th>Salesperson</th>
                   <th>Bill Amount</th>
-                  <th>Profit</th>
+                  <th>Gross Profit (GST ke bina)</th>
                   <th>Paid / Balance</th>
                   <th>Status</th>
                   <th>Actions</th>
@@ -485,7 +528,7 @@ export default function SalesBillsPage() {
                   const status = sale.status || "completed";
                   const net = Number(sale.netAmount || 0);
                   const profit = getSaleProfit(sale);
-                  const marginPct = net > 0 ? (profit / net) * 100 : 0;
+                  const marginPct = sale.profitBreakdown?.salesExGst > 0 ? (profit / sale.profitBreakdown.salesExGst) * 100 : 0;
                   const billWeight = getSaleWeight(sale);
 
                   return (
@@ -551,6 +594,16 @@ export default function SalesBillsPage() {
                           >
                             View bill
                           </Link>
+                          {status !== "cancelled" && Number(sale.balance || 0) > 0 && (
+                            <button
+                              type="button"
+                              className="sb-view-link"
+                              disabled={deletingId === sale._id}
+                              onClick={() => collectDue(sale)}
+                            >
+                              Collect Due
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="sb-delete-button"

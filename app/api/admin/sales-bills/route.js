@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import connectDB from "../../../../lib/db";
 import { verifyAdminToken } from "../../../../lib/admin-auth";
 import Sale from "../../../models/Sale";
+import { billProfit } from "../../../../lib/profit";
 
 async function isAdmin() {
   const cookieStore = await cookies();
@@ -31,6 +32,7 @@ export async function GET() {
         ...sale,
         _id: String(sale._id),
         customerId: sale.customerId ? String(sale.customerId) : "",
+        profitBreakdown: billProfit(sale),
       })),
     });
   } catch (error) {

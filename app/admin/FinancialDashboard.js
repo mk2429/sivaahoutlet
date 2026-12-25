@@ -428,22 +428,22 @@ export default function FinancialDashboard() {
 
           <Section
             title="2. Profit calculation"
-            subtitle="The blueprint's replacement-cost method. Confirmed profit and estimated profit are shown separately."
+            subtitle="Ek hi definition: Sales (GST ke bina) − Replacement cost − Exchange reversal + Silver adjustment − Kharcha = Net profit. GST sarkar ko dena hai, profit nahi."
           >
             <div style={styles.profitGrid}>
               <div style={styles.profitPanel}>
                 <div style={styles.profitLine}>
-                  <span>Sales revenue excluding GST</span>
+                  <span>Sales (GST ke bina) · GST payable {money(profit.gstPayable)} alag</span>
                   <strong>{money(profit.salesRevenue)}</strong>
                 </div>
 
                 <div style={styles.profitLine}>
-                  <span>Less: replacement cost of pieces sold</span>
+                  <span>Less: replacement cost (sale-day rate + making + packaging)</span>
                   <strong>− {money(profit.replacementCost)}</strong>
                 </div>
 
                 <div style={{ ...styles.profitLine, ...styles.subtotal }}>
-                  <span>Operating margin</span>
+                  <span>Gross profit (maal par munafa)</span>
                   <strong>{money(profit.operatingMargin)}</strong>
                 </div>
 
@@ -458,7 +458,7 @@ export default function FinancialDashboard() {
                 </div>
 
                 <div style={{ ...styles.profitLine, ...styles.totalLine }}>
-                  <span>REAL PROFIT · CONFIRMED</span>
+                  <span>NET PROFIT · CONFIRMED</span>
                   <strong>{money(profit.confirmedRealProfit)}</strong>
                 </div>
 

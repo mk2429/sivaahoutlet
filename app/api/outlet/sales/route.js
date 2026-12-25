@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "../../../../lib/outlet-auth";
 import mongoose from "mongoose";
 
 import connectDB from "../../../../lib/db";
@@ -52,6 +53,7 @@ async function generateInvoiceNumber() {
 }
 
 export async function POST(request) {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
   let session;
 
   try {
@@ -260,10 +262,13 @@ export async function POST(request) {
             0
         );
 
+        // Purana profit GST ke bina: naye bill ka snapshot pehle se ex-GST,
+        // purane bill ka snapshot GST-inclusive tha isliye credit par GST ghatao.
+        const gstRateForOld = Number(oldSale.taxSnapshot?.rate) || 3;
         const originalItemProfit =
-          oldItem.profitAtSale != null
+          oldSale.profitBasis === "ex_gst" && oldItem.profitAtSale != null
             ? Number(oldItem.profitAtSale)
-            : round2(creditAmount - oldItemCost);
+            : round2(creditAmount / (1 + gstRateForOld / 100) - oldItemCost);
 
         validatedReplacements.push({
           originalSaleId: oldSale._id,
@@ -465,7 +470,10 @@ export async function POST(request) {
     }
 
     for (const item of normalizedItems) {
-      item.profitAtSale = round2(item.finalPrice - item.costAtSale);
+      // Profit GST ke bina — GST sarkar ko dena hai, munafa nahi.
+      item.profitAtSale = round2(
+        item.finalPrice / (1 + taxRate / 100) - item.costAtSale
+      );
     }
 
     const totalCostAtSale = round2(
@@ -481,7 +489,7 @@ export async function POST(request) {
     );
 
     const profitAtSale = round2(
-      netAmount - totalCostAtSale - returnedProfitReversed
+      taxableValue - totalCostAtSale - returnedProfitReversed
     );
 
     const billNumber = await generateInvoiceNumber();
@@ -615,6 +623,7 @@ export async function POST(request) {
             discountAmount,
             netAmount,
             totalCostAtSale,
+            profitBasis: "ex_gst",
             returnedProfitReversed,
             profitAtSale,
             taxSnapshot,
@@ -622,6 +631,12 @@ export async function POST(request) {
             balance: round2(payableAfterAdjustments - paid),
             paymentMethod,
             paymentSummary: validPaymentSummary,
+            paymentHistory: (validPaymentSummary.length
+              ? validPaymentSummary
+              : paid > 0
+                ? [{ method: paymentMethod === "Split" ? "Other" : paymentMethod, amount: paid }]
+                : []
+            ).map((l) => ({ method: l.method, amount: Number(l.amount), date: new Date(), kind: "initial" })),
             salespersonName: String(salespersonName || ""),
             status: "completed",
           },

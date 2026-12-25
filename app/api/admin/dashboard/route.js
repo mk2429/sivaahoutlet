@@ -5,6 +5,8 @@ import connectDB from "../../../../lib/db";
 import { verifyAdminToken } from "../../../../lib/admin-auth";
 import Product from "../../../models/Product";
 import Sale from "../../../models/Sale";
+import { profitSummary } from "../../../../lib/profit";
+import { paymentsInPeriod, collectionTotals } from "../../../../lib/payments";
 
 function decodeBatch(batchId) {
   const id = String(batchId || "");
@@ -124,29 +126,13 @@ export async function GET() {
       0
     );
 
-    let instantProfit = 0;
-    let itemsWithUnknownCost = 0;
-    let soldPiecesCount = 0;
-
-    for (const sale of sales) {
-      for (const item of sale.items || []) {
-        soldPiecesCount += 1;
-
-        const weight = num(item.weight);
-        const silverRate = num(sale.silverRateAtSale);
-        const batch = decodeBatch(item.batchId);
-
-        if (!weight || !silverRate || !batch) {
-          itemsWithUnknownCost += 1;
-          continue;
-        }
-
-        const instantCP =
-          weight * (silverRate + batch.labourPerGram) + 50;
-
-        instantProfit += num(item.finalPrice) - instantCP;
-      }
-    }
+    // Ek hi profit definition (lib/profit.js): GST ke bina sales
+    // − replacement cost − exchange reversal. Kharcha/silver adjustment
+    // din ke hisaab me nahi, woh monthly closing me aata hai.
+    const summary = profitSummary(sales);
+    const instantProfit = summary.grossProfit ?? 0;
+    const itemsWithUnknownCost = summary.missingCostItems;
+    const soldPiecesCount = sales.reduce((n, sale) => n + (sale.items || []).length, 0);
 
     return NextResponse.json({
       success: true,
@@ -158,6 +144,7 @@ export async function GET() {
         totalReceived,
         outletPieces,
         instantProfit,
+        profitBreakdown: summary,
         soldPiecesCount,
         itemsWithUnknownCost,
         yesterdaySales: yesterdaySales.reduce((sum,sale)=>sum+num(sale.netAmount),0),

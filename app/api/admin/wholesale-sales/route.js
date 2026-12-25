@@ -229,7 +229,10 @@ export async function POST(request) {
         replacementCostAtSale: wholesaleCostAtSale,
         packagingCostAtSale: PACKAGING_COST,
         costAtSale: wholesaleCostAtSale,
-        profitAtSale: round2(listPrice - wholesaleCostAtSale),
+        profitAtSale: round2(
+          listPrice / (1 + (Number(process.env.GST_RATE) || 3) / 100) -
+            wholesaleCostAtSale
+        ),
       });
     }
 
@@ -278,7 +281,7 @@ export async function POST(request) {
     const totalCostAtSale = round2(
       normalizedItems.reduce((sum, item) => sum + item.costAtSale, 0)
     );
-    const profitAtSale = round2(netAmount - totalCostAtSale);
+    const profitAtSale = round2(taxableValue - totalCostAtSale);
     const billNumber = await generateInvoiceNumber();
 
     const saleItems = normalizedItems.map((item) => ({
@@ -361,6 +364,7 @@ export async function POST(request) {
             discountAmount: 0,
             netAmount,
             totalCostAtSale,
+            profitBasis: "ex_gst",
             returnedProfitReversed: 0,
             profitAtSale,
             taxSnapshot,
@@ -368,6 +372,12 @@ export async function POST(request) {
             balance: round2(netAmount - paid),
             paymentMethod,
             paymentSummary: Array.isArray(paymentSummary) ? paymentSummary : [],
+            paymentHistory: (Array.isArray(paymentSummary) && paymentSummary.length
+              ? paymentSummary
+              : paid > 0
+                ? [{ method: paymentMethod === "Split" ? "Other" : paymentMethod, amount: paid }]
+                : []
+            ).map((l) => ({ method: l.method, amount: Number(l.amount), date: new Date(), kind: "initial" })),
             salespersonName: String(
               salespersonName || WHOLESALE_CUSTOMER_NAME
             ),

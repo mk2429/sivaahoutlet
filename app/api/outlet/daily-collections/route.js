@@ -1,5 +1,7 @@
 
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "../../../../lib/outlet-auth";
+import { paymentLines } from "../../../../lib/payments";
 import connectDB from "../../../../lib/db";
 import Sale from "../../../models/Sale";
 import OutletTransaction from "../../../models/OutletTransaction";
@@ -68,18 +70,26 @@ function formatTime(value) {
 }
 
 export async function GET() {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
   try {
     await connectDB();
 
     const { date, start, end } = getISTDayRange();
 
-    const [sales, transactions] = await Promise.all([
+    const [sales, dueSales, transactions] = await Promise.all([
       Sale.find({
         status: "completed",
         createdAt: { $gte: start, $lte: end },
       })
         .sort({ createdAt: 1 })
         .lean(),
+
+      // Aaj due collection aayi ho purane bill ki
+      Sale.find({
+        status: "completed",
+        "paymentHistory.kind": "due_collection",
+        "paymentHistory.date": { $gte: start, $lte: end },
+      }).lean(),
 
       OutletTransaction.find({
         isVoided: { $ne: true },
@@ -191,6 +201,22 @@ export async function GET() {
       });
     }
 
+    // Due collections aaj ke cash me, sale aaj ki nahi ginati
+    let dueCollectedToday = 0;
+    for (const sale of dueSales) {
+      for (const line of paymentLines(sale)) {
+        if (line.kind !== "due_collection") continue;
+        if (line.date < start || line.date > end) continue;
+        dueCollectedToday += line.amount;
+        totalCollected += line.amount;
+        if (line.method === "Cash") payments.cash += line.amount;
+        else if (line.method === "UPI") payments.upi += line.amount;
+        else if (line.method === "Card") payments.card += line.amount;
+        else if (line.method === "Bank Transfer") payments.bankTransfer += line.amount;
+        else payments.otherPayments += line.amount;
+      }
+    }
+
     let expenses = 0;
     let otherIncome = 0;
     let refunds = 0;
@@ -209,6 +235,7 @@ export async function GET() {
     const transactionDetails = [];
 
     for (const tx of transactions) {
+      if (tx.type === "sale_collection") continue; // cash paymentHistory se gina
       const amount = num(tx.amount);
       const type = tx.type;
       const account = tx.account;
@@ -270,6 +297,7 @@ export async function GET() {
         unallocatedPayments: round2(payments.unallocated),
 
         totalCollected: totalCollectedRounded,
+        dueCollectedToday: round2(dueCollectedToday),
         outstanding: round2(outstanding),
 
         salespersons: Array.from(salespersonMap.values()).map((person) => ({

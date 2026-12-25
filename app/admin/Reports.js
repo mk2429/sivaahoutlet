@@ -508,18 +508,18 @@ export default function Reports() {
           {/* MAIN PROFIT METRICS */}
           <div style={styles.grid}>
             <Metric
-              title="REAL PROFIT"
+              title="NET PROFIT (GST KE BINA)"
               value={currency(summary.realProfit)}
-              note="Operating margin + confirmed silver adjustment − expenses"
+              note="Gross profit + silver adjustment − kharcha"
               valueColor={
                 summary.realProfit < 0 ? "#dc2626" : "#15803d"
               }
             />
 
             <Metric
-              title="Operating margin"
+              title="Gross profit (maal par munafa)"
               value={currency(summary.operatingMargin)}
-              note="Sale-time profit snapshots"
+              note="Sales GST ke bina − replacement cost − exchange reversal"
             />
 
             <Metric
@@ -540,9 +540,15 @@ export default function Reports() {
             />
 
             <Metric
-              title="Net sales"
+              title="Sales billed (GST ke saath)"
               value={currency(summary.netSales)}
               note={`${number(summary.bills)} completed bills`}
+            />
+
+            <Metric
+              title="GST payable (sarkar ko dena)"
+              value={currency(summary.gstPayable)}
+              note="Profit me nahi gina jata"
             />
 
             <Metric

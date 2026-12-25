@@ -159,6 +159,10 @@ export default function SaleDashboard() {
           }),
         ]);
 
+      if (optionsResponse.status === 401) {
+        window.location.href = "/outlet-access";
+        return;
+      }
       const optionsResult = await optionsResponse.json();
 
       if (!optionsResponse.ok) {

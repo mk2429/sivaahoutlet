@@ -8,6 +8,7 @@ import Sale from "../../../models/Sale";
 import Product from "../../../models/Product";
 import SilverMatch from "../../../models/SilverMatch";
 import OutletTransaction from "../../../models/OutletTransaction";
+import { billProfit, itemProfitExGst, profitSummary, PROFIT_FORMULA_HINGLISH } from "../../../../lib/profit";
 
 function num(value) {
   const n = Number(value);
@@ -70,13 +71,11 @@ function addBillToTotals(totals, bill) {
   for (const item of bill.items || []) {
     totals.piecesSold += num(item.quantity) || 1;
     totals.totalWeight += num(item.weight);
-
-    if (item.operatingMargin !== null) {
-      totals.operatingMargin += item.operatingMargin;
-      totals.itemsWithProfit += 1;
-    } else {
-      totals.itemsMissingProfit += 1;
-    }
+    if (item.operatingMargin !== null) totals.itemsWithProfit += 1;
+    else totals.itemsMissingProfit += 1;
+  }
+  if (bill.operatingMargin !== null && bill.operatingMargin !== undefined) {
+    totals.operatingMargin += bill.operatingMargin;
   }
 }
 
@@ -96,13 +95,10 @@ function finalizeTotals(totals) {
   };
 }
 
-function getProfitSnapshot(item) {
-  // Never recalculate an old sale using today's silver rate.
-  const value = item?.profitAtSale;
-
-  return value === null || value === undefined
-    ? null
-    : money(value);
+function getProfitSnapshot(item, sale) {
+  // Ek hi definition (lib/profit.js): finalPrice GST ke bina − replacement
+  // cost (sale-time snapshot). Aaj ke rate se purani sale kabhi nahi.
+  return itemProfitExGst(item, Number(sale?.taxSnapshot?.rate) || 3);
 }
 
 export async function GET(request) {
@@ -163,9 +159,9 @@ export async function GET(request) {
         listPrice: money(item.listPrice),
         discountAmount: money(item.discountAmount),
         finalPrice: money(item.finalPrice),
-        operatingMargin: getProfitSnapshot(item),
+        operatingMargin: getProfitSnapshot(item, sale),
         profitStatus:
-          getProfitSnapshot(item) === null
+          getProfitSnapshot(item, sale) === null
             ? "Missing sale-time profit snapshot"
             : "Recorded at sale",
       }));
@@ -174,10 +170,8 @@ export async function GET(request) {
         (item) => item.operatingMargin !== null
       );
 
-      const operatingMargin = validItems.reduce(
-        (sum, item) => sum + item.operatingMargin,
-        0
-      );
+      const breakdown = billProfit(sale);
+      const operatingMargin = breakdown.grossProfit;
 
       return {
         _id: String(sale._id),
@@ -195,10 +189,8 @@ export async function GET(request) {
         paymentMethod: sale.paymentMethod || "—",
         paymentSummary: sale.paymentSummary || [],
         items,
-        operatingMargin:
-          validItems.length === items.length
-            ? money(operatingMargin)
-            : null,
+        operatingMargin,
+        profitBreakdown: breakdown,
         itemsWithProfit: validItems.length,
         itemsMissingProfit: items.length - validItems.length,
       };
@@ -310,6 +302,10 @@ export async function GET(request) {
     const realProfit = money(
       operatingMargin + confirmedSilverAdjustment - expenses
     );
+    const periodProfit = profitSummary(sales, {
+      expenses,
+      silverAdjustment: confirmedSilverAdjustment,
+    });
 
     // 6. Daily sales and operating margin.
     const dailyMap = new Map();
@@ -520,6 +516,10 @@ export async function GET(request) {
       summary: {
         ...finalizeTotals(summary),
         operatingMargin,
+        profitBreakdown: periodProfit,
+        gstPayable: periodProfit.gstPayable,
+        salesExGst: periodProfit.salesExGst,
+        replacementCost: periodProfit.replacementCost,
         confirmedSilverAdjustment,
         expenses,
         realProfit,
@@ -566,11 +566,10 @@ export async function GET(request) {
       paymentBreakdown,
       salespersons,
 
-      profitFormula:
-        "Real profit = operating margin + confirmed silver adjustment - operating expenses.",
+      profitFormula: PROFIT_FORMULA_HINGLISH,
 
       note:
-        "Management dashboard view. Historical profit uses sale-time snapshots only. Silver adjustments are counted on match date. Unmatched silver is shown as an outstanding quantity, not confirmed profit. GST is not separately calculated in this dashboard.",
+        "Profit GST ke bina hai (lib/profit.js ek hi definition). GST payable alag dikhta hai. Silver adjustment match date par ginata hai. Unmatched silver confirmed profit nahi hai.",
     });
   } catch (error) {
     console.error("Admin reports error:", error);
