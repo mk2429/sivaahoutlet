@@ -8,24 +8,14 @@ import Product from "../../../models/Product";
 import Customer from "../../../models/Customer";
 import Discount from "../../../models/Discount";
 
-function roundSellingPrice(price) {
-  if (!Number.isFinite(price) || price <= 0) return null;
-
-  const hundred = Math.floor(price / 100) * 100;
-  const remainder = price - hundred;
-
-  return remainder < 50 ? hundred - 1 : hundred + 99;
-}
-
-function decodeBatch(batchId) {
-  const id = String(batchId || "");
-
-  if (!/^\d{14}$/.test(id)) return null;
-
-  return {
-    labourPerGram: Number(id.slice(11, 14)),
-  };
-}
+// Ek hi selling price har jagah: lib/pricing calculatePiecePricing
+// (dashboard wala sp). Pehle yahan 15% wala alag formula tha, isliye
+// sale page par ₹1,699 aur dashboard par ₹1,799 dikhta tha.
+import {
+  decodeBatchId,
+  calculatePiecePricing,
+  calculateSellingBreakdown,
+} from "../../../../lib/pricing";
 
 export async function GET() {
   if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
@@ -51,7 +41,7 @@ export async function GET() {
       for (const piece of product.pieces || []) {
         if (piece.status !== "inStock") continue;
 
-        const batch = decodeBatch(piece.batchId);
+        const batch = decodeBatchId(piece.batchId);
 
         if (!batch || silverRate <= 0) continue;
 
@@ -59,13 +49,23 @@ export async function GET() {
 
         if (!Number.isFinite(weight) || weight <= 0) continue;
 
-        const costToday = weight * (silverRate + batch.labourPerGram) + 50;
-
-        const listPrice = roundSellingPrice(
-          costToday / ((1 - 0.15) * (1 - 0.25))
-        );
+        const pricing = calculatePiecePricing({
+          weight,
+          batch,
+          currentSilverRate: silverRate,
+        });
+        const listPrice = pricing.sp;
 
         if (!listPrice) continue;
+
+        // Exchange making = selling breakup ke components
+        // (Craftsmanship + Rhodium Plating). Batch labour cost
+        // salesperson ko kabhi nahi bhejte.
+        const breakup = calculateSellingBreakdown({
+          price: listPrice,
+          weight,
+          silverRateInclusive: silverRate,
+        });
 
         pieces.push({
           productId: String(product._id),
@@ -77,7 +77,9 @@ export async function GET() {
           batchId: piece.batchId,
           weight,
           listPrice,
-          makingPerGram: batch.labourPerGram,
+          sellingMakingTotal: breakup.totalMaking,
+          craftsmanship: breakup.craftsmanship,
+          plating: breakup.plating,
         });
       }
     }

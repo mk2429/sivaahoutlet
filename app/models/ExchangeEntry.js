@@ -74,7 +74,9 @@ const ExchangeEntrySchema = new mongoose.Schema(
     newBillNumber: { type: String, default: "" },
     newItemName: { type: String, default: "" },
     newItemWeight: { type: Number, default: 0, min: 0 },
-    makingPerGram: { type: Number, default: 0, min: 0 },
+    // Selling breakup ke making components (labour cost nahi)
+    craftsmanship: { type: Number, default: 0, min: 0 },
+    plating: { type: Number, default: 0, min: 0 },
     makingTotal: { type: Number, default: 0, min: 0 },
     balanceGrams: { type: Number, default: 0, min: 0 },
     balanceSilverValue: { type: Number, default: 0, min: 0 },

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import "./outlet-dashboard.css";
 import CustomerManager from "./CustomerManager";
+import { calculateSellingBreakdown } from "@/lib/pricing";
 
 const money = (value) =>
   Number(value || 0).toLocaleString("en-IN", {
@@ -34,29 +35,8 @@ async function fetchJson(url) {
   return data;
 }
 
-// Calculates 4-part breakdown: Silver Value (unchanged), Craftsmanship (80% of making), Plating (20% of making), and 3% GST
-function calculatePriceBreakdown({ price, weight, silverRateInclusive }) {
-  const targetPrice = Number(price) || 0;
-  const wt = Number(weight) || 0;
-  const silverRateExcludingGST = Number(silverRateInclusive) / 1.03;
-
-  const gst = Math.round(targetPrice * 0.03);
-  const rawSilverValue = Math.round(wt * silverRateExcludingGST);
-
-  // Silver value stays constant; discount reduces only total making (x)
-  const silverValue = Math.min(rawSilverValue, Math.max(0, targetPrice - gst));
-  const totalMaking = Math.max(0, targetPrice - silverValue - gst);
-
-  const craftsmanship = Math.round(totalMaking * 0.8);
-  const plating = Math.max(0, totalMaking - craftsmanship);
-
-  return {
-    silverValue,
-    craftsmanship,
-    plating,
-    gst,
-  };
-}
+// Selling breakup ka ek hi formula lib/pricing me hai (dashboard/sale/exchange).
+const calculatePriceBreakdown = calculateSellingBreakdown;
 
 export default function OutletDashboard() {
   const [search, setSearch] = useState("");

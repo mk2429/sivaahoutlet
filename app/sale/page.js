@@ -124,7 +124,6 @@ export default function SaleDashboard() {
   const [actualWeight, setActualWeight] = useState("");
   const [weightReason, setWeightReason] = useState("");
   const [nonSilverWeight, setNonSilverWeight] = useState("0");
-  const [oldPurity, setOldPurity] = useState("92.5");
   const [conditionConfirmed, setConditionConfirmed] = useState(false);
   const [useWalletGrams, setUseWalletGrams] = useState(false);
   const [exchangeMessage, setExchangeMessage] = useState("");
@@ -429,10 +428,10 @@ export default function SaleDashboard() {
   const oldWeight =
     actualWeight === "" ? billWeight : Number(actualWeight || 0);
   const weightDiff = Math.round((billWeight - oldWeight) * 1000) / 1000;
+  // Sirf 925 — purity fixed 92.5, koi purity box nahi.
   const { creditGrams: oldCreditGrams } = calculateCreditGrams({
     weight: oldWeight,
     nonSilverWeight: Number(nonSilverWeight || 0),
-    purity: Number(oldPurity || 92.5),
   });
   const customerCreditGrams = Math.max(
     0,
@@ -448,7 +447,11 @@ export default function SaleDashboard() {
           creditGrams: oldCreditGrams,
           walletGramsUsed,
           newItemWeight: Number(newPieceForExchange.weight || 0),
-          makingPerGram: Number(newPieceForExchange.makingPerGram || 0),
+          // Selling breakup wali making (Craftsmanship + Plating),
+          // batch labour cost nahi.
+          makingTotal: Number(newPieceForExchange.sellingMakingTotal || 0),
+          craftsmanship: Number(newPieceForExchange.craftsmanship || 0),
+          plating: Number(newPieceForExchange.plating || 0),
           silverRate,
         })
       : null;
@@ -543,7 +546,6 @@ export default function SaleDashboard() {
       actualReturnedWeight: oldWeight,
       weightDifferenceReason: weightReason.trim(),
       nonSilverWeight: Number(nonSilverWeight || 0),
-      purity: Number(oldPurity || 92.5),
       conditionConfirmed,
     };
   }
@@ -1519,18 +1521,6 @@ export default function SaleDashboard() {
                       onChange={(e) => setNonSilverWeight(e.target.value)}
                     />
                   </label>
-                  <label>
-                    Purity % (925 = 92.5)
-                    <input
-                      className="sale-search"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.1"
-                      value={oldPurity}
-                      onChange={(e) => setOldPurity(e.target.value)}
-                    />
-                  </label>
                 </div>
 
                 <label
@@ -1585,7 +1575,9 @@ export default function SaleDashboard() {
                           {Number(newPieceForExchange.weight).toFixed(3)} g
                         </span>
                         <span>
-                          Making (poore weight par): {money(exchangeCalc.makingTotal)}
+                          Making (Craftsmanship {money(exchangeCalc.craftsmanship)} +
+                          Rhodium Plating {money(exchangeCalc.plating)}):{" "}
+                          {money(exchangeCalc.makingTotal)}
                         </span>
                         <span>
                           Balance silver {exchangeCalc.balanceGrams.toFixed(3)} g
@@ -1681,7 +1673,9 @@ export default function SaleDashboard() {
               {isLifetime && exchangeCalc && (
                 <>
                   <div>
-                    <span>Making charges</span>
+                    <span>
+                      Making (Craftsmanship + Plating)
+                    </span>
                     <strong>{money(exchangeCalc.makingTotal)}</strong>
                   </div>
                   <div>

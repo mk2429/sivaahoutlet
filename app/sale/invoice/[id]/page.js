@@ -582,7 +582,7 @@ function InvoiceContent() {
               {Number(sale.exchangeDetails.nonSilverWeight || 0) > 0
                 ? ` − non-silver ${Number(sale.exchangeDetails.nonSilverWeight).toFixed(3)}g`
                 : ""}{" "}
-              · Purity {sale.exchangeDetails.oldPurity}% → Credit{" "}
+              · 925 silver → Credit{" "}
               {Number(sale.exchangeDetails.creditGrams || 0).toFixed(3)}g pure silver
               {Number(sale.exchangeDetails.walletGramsUsed || 0) > 0
                 ? ` + wallet ${Number(sale.exchangeDetails.walletGramsUsed).toFixed(3)}g`
@@ -590,8 +590,9 @@ function InvoiceContent() {
             </div>
             {sale.exchangeDetails.mode === "lifetime_exchange" && (
               <div>
-                Making: {money(sale.exchangeDetails.makingTotal)} (₹
-                {sale.exchangeDetails.makingPerGram}/g full weight par) ·
+                Making: {money(sale.exchangeDetails.makingTotal)}{" "}
+                (Craftsmanship {money(sale.exchangeDetails.craftsmanship || 0)} +
+                Rhodium Plating {money(sale.exchangeDetails.plating || 0)}) ·
                 Balance silver:{" "}
                 {Number(sale.exchangeDetails.balanceGrams || 0).toFixed(3)}g × ₹
                 {sale.exchangeDetails.silverRate} ={" "}

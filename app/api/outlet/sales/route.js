@@ -25,12 +25,6 @@ function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
 }
 
-function roundSellingPrice(price) {
-  if (!Number.isFinite(price) || price <= 0) return null;
-  const hundred = Math.floor(price / 100) * 100;
-  return price - hundred < 50 ? hundred - 1 : hundred + 99;
-}
-
 async function generateInvoiceNumber() {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Kolkata",
@@ -158,9 +152,9 @@ export async function POST(request) {
         return error(`${product.name}: cost calculation failed.`);
       }
 
-      const listPrice = roundSellingPrice(
-        pricing.cpToday / ((1 - 0.15) * (1 - 0.25))
-      );
+      // Ek hi selling price: dashboard wala pricing.sp.
+      // (Pehle 15% wala alag formula tha — sale bill sasta banta tha.)
+      const listPrice = pricing.sp;
 
       if (!listPrice) {
         return error("Could not calculate a selling price.");

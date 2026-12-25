@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import { hasOutletAccess } from "@/lib/outlet-auth";
 import { monthLockError } from "@/lib/month-lock";
-import { calculatePiecePricing, decodeBatchId, PACKAGING_COST } from "@/lib/pricing";
+import { calculatePiecePricing, calculateSellingBreakdown, decodeBatchId, PACKAGING_COST } from "@/lib/pricing";
 import {
   calculateCreditGrams,
   calculateLifetimeExchange,
@@ -172,10 +172,8 @@ export async function POST(request) {
       return error("Manual entry band hai — purana item bike hue pieces ki list se chuno.");
     }
     const nonSilverWeight = Math.max(0, Number(body.nonSilverWeight) || 0);
-    const oldPurity = Number(body.purity) || 92.5;
-    if (oldPurity <= 0 || oldPurity > 100) {
-      return error("Purity 0 se 100 ke beech daalo (925 silver = 92.5).");
-    }
+    // Sirf 925 lete/bechte hain — purity fixed 92.5, koi input nahi.
+    const oldPurity = 92.5;
 
     if (oldSource === "bill") {
       if (
@@ -271,7 +269,6 @@ export async function POST(request) {
     const { netSilverWeight, creditGrams } = calculateCreditGrams({
       weight: oldWeight,
       nonSilverWeight,
-      purity: oldPurity,
     });
     const creditValue = round2(creditGrams * silverRate);
 
@@ -325,8 +322,15 @@ export async function POST(request) {
         currentSilverRate: silverRate,
       });
       if (pricing.sp == null) return error("Naye item ki keemat nahi bani.");
-      // Salesperson making badal nahi sakta — item ki making hi lagegi.
-      const makingPerGram = batch.labourPerGram;
+      // Making = selling-price breakup ke components
+      // (Craftsmanship + Rhodium Plating). Batch labour cost
+      // (andar ka kharcha) customer se nahi lagta, salesperson
+      // ko dikhta bhi nahi. Salesperson making badal nahi sakta.
+      const breakup = calculateSellingBreakdown({
+        price: pricing.sp,
+        weight: Number(piece.weight),
+        silverRateInclusive: silverRate,
+      });
       newPieceInfo = {
         product,
         piece,
@@ -337,7 +341,9 @@ export async function POST(request) {
         costAtSale: pricing.cpToday,
         actualAcquisitionCost: piece.actualAcquisitionCost ?? null,
         calculatedSourceCost: piece.calculatedSourceCost ?? pricing.cpSource,
-        makingPerGram,
+        craftsmanship: breakup.craftsmanship,
+        plating: breakup.plating,
+        sellingMakingTotal: breakup.totalMaking,
       };
 
       if (mode === "lifetime_exchange") {
@@ -345,7 +351,9 @@ export async function POST(request) {
           creditGrams,
           walletGramsUsed,
           newItemWeight: newPieceInfo.weight,
-          makingPerGram,
+          makingTotal: newPieceInfo.sellingMakingTotal,
+          craftsmanship: newPieceInfo.craftsmanship,
+          plating: newPieceInfo.plating,
           silverRate,
           gstRate: Number(process.env.GST_RATE || 3),
         });
@@ -463,8 +471,9 @@ export async function POST(request) {
       }
 
       // C. Naya item: Sale bill.
-      // Lifetime: bill amount = making + balance silver + GST (customer
-      // jo deta hai). Profit = making − asal labour − packaging
+      // Lifetime: bill amount = selling making (craftsmanship+plating)
+      // + balance silver + GST (customer jo deta hai).
+      // Profit = selling making − asal labour − packaging
       // (balance silver ka paisa silver ki laagat se kat jata hai,
       //  credit silver inventory me aa gaya hai).
       // Seven-day: bill amount = naye item ki keemat, full credit minus,
@@ -641,7 +650,8 @@ export async function POST(request) {
                 walletGramsUsed,
                 walletGramsCredited,
                 silverRate,
-                makingPerGram: calc?.makingPerGram || newPieceInfo.makingPerGram,
+                craftsmanship: calc?.craftsmanship || 0,
+                plating: calc?.plating || 0,
                 makingTotal: calc?.makingTotal || 0,
                 balanceGrams: calc?.balanceGrams || 0,
                 balanceSilverValue: calc?.balanceSilverValue || 0,
@@ -743,7 +753,8 @@ export async function POST(request) {
             newBillNumber: savedSale?.billNumber || "",
             newItemName: newPieceInfo?.product?.name || "",
             newItemWeight: newPieceInfo?.weight || 0,
-            makingPerGram: calc?.makingPerGram || newPieceInfo?.makingPerGram || 0,
+            craftsmanship: calc?.craftsmanship || 0,
+            plating: calc?.plating || 0,
             makingTotal: calc?.makingTotal || 0,
             balanceGrams: calc?.balanceGrams || 0,
             balanceSilverValue: calc?.balanceSilverValue || 0,
