@@ -9,12 +9,13 @@ const TRANSACTION_TYPES = [
   "supplier_payment",
   "other_income",
   "customer_refund",
+  "sale_collection",
   "other_outflow",
   "opening_balance",
   "transfer",
 ];
 
-const ACCOUNTS = ["Cash", "Bank", "UPI", "Card", "Other"];
+const ACCOUNTS = ["Cash", "Bank", "UPI", "Card", "Other", "Founder"];
 
 const PAYMENT_METHODS = [
   "Cash",
@@ -159,6 +160,9 @@ const OutletTransactionSchema = new mongoose.Schema(
       enum: PROFIT_TREATMENTS,
     },
 
+    paymentSource: { type: String, enum: ["founder", "outlet", ""], default: "" },
+    silverGrams: { type: Number, default: 0, min: 0 },
+    silverRatePerGram: { type: Number, default: 0, min: 0 },
     reference: {
       type: String,
       trim: true,

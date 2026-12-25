@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { verifyAdminToken } from "../../../../lib/admin-auth";
 import mongoose from "mongoose";
 
 import connectDB from "../../../../lib/db";
@@ -7,6 +9,9 @@ import Customer from "../../../models/Customer";
 import Sale from "../../../models/Sale";
 import InvoiceCounter from "../../../models/InvoiceCounter";
 import JewelleryLedger from "../../../models/JewelleryLedger";
+import SilverRate from "../../../models/SilverRate";
+import { monthLockError } from "../../../../lib/month-lock";
+import { validatePaymentSummary } from "../../../../lib/payments";
 
 import {
   PACKAGING_COST,
@@ -70,7 +75,9 @@ async function getOrCreateWholesaleCustomer(session = null) {
   );
 }
 
+async function isAuthorized(){const c=await cookies();return verifyAdminToken(c.get("sivaah_admin_access")?.value);}
 export async function GET() {
+  if(!(await isAuthorized())) return error("Unauthorized",401);
   try {
     await connectDB();
 
@@ -100,7 +107,22 @@ export async function GET() {
       }
     }
 
-    return NextResponse.json({ pieces: inStockPieces }, { status: 200 });
+    const silverRate = await SilverRate.findOne({ metal: "silver" })
+      .select("ratePerGram updatedAt")
+      .lean();
+
+    return NextResponse.json(
+      {
+        pieces: inStockPieces,
+        silverRate: silverRate
+          ? {
+              ratePerGram: Number(silverRate.ratePerGram || 0),
+              updatedAt: silverRate.updatedAt,
+            }
+          : null,
+      },
+      { status: 200 }
+    );
   } catch (e) {
     console.error("Wholesale pieces fetch error:", e);
     return error(e.message || "Failed to load in-stock pieces.", 500);
@@ -108,6 +130,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  if(!(await isAuthorized())) return error("Unauthorized",401);
   let session;
 
   try {
@@ -145,6 +168,10 @@ export async function POST(request) {
 
     await connectDB();
 
+    // Month-lock: bill date is today; if this month is already closed, reject.
+    const lockError = await monthLockError(new Date());
+    if (lockError) return error(lockError, 409);
+
     const normalizedItems = [];
     const seenPieces = new Set();
 
@@ -180,6 +207,13 @@ export async function POST(request) {
         return error(`${product.name}: invalid piece weight or batch ID.`);
       }
 
+      if (
+        requested.makingPerGm === "" ||
+        requested.makingPerGm === null ||
+        requested.makingPerGm === undefined
+      ) {
+        return error(`${product.name}: enter making/gm.`);
+      }
       const customMakingPerGm = Number(requested.makingPerGm);
       if (!Number.isFinite(customMakingPerGm) || customMakingPerGm < 0) {
         return error(`${product.name}: enter a valid making/gm.`);
@@ -219,7 +253,10 @@ export async function POST(request) {
         replacementCostAtSale: wholesaleCostAtSale,
         packagingCostAtSale: PACKAGING_COST,
         costAtSale: wholesaleCostAtSale,
-        profitAtSale: round2(listPrice - wholesaleCostAtSale),
+        profitAtSale: round2(
+          listPrice / (1 + (Number(process.env.GST_RATE) || 3) / 100) -
+            wholesaleCostAtSale
+        ),
       });
     }
 
@@ -265,10 +302,24 @@ export async function POST(request) {
       );
     }
 
+    // paymentSummary validation: lib/payments.js ke ek hi rules —
+    // retail/exchange bhi yahi use karte hain. Method sirf asal
+    // payment methods (Split line nahi hota), har line > 0, kul jod
+    // = amountPaid, Split par kam se kam 2 alag methods ki lines,
+    // method/summary mismatch reject. Ek hi method ki do lines
+    // method-wise jod di jati hain.
+    const paymentCheck = validatePaymentSummary({
+      paymentMethod,
+      paymentSummary,
+      amountPaid: paid,
+    });
+    if (paymentCheck.error) return error(paymentCheck.error);
+    const validPaymentSummary = paymentCheck.paymentSummary;
+
     const totalCostAtSale = round2(
       normalizedItems.reduce((sum, item) => sum + item.costAtSale, 0)
     );
-    const profitAtSale = round2(netAmount - totalCostAtSale);
+    const profitAtSale = round2(taxableValue - totalCostAtSale);
     const billNumber = await generateInvoiceNumber();
 
     const saleItems = normalizedItems.map((item) => ({
@@ -334,6 +385,7 @@ export async function POST(request) {
         [
           {
             billNumber,
+            saleType: "wholesale",
             silverRateAtSale: activeSilverRate,
             customerId: wholesaleCustomer._id,
             customerSnapshot: {
@@ -351,13 +403,20 @@ export async function POST(request) {
             discountAmount: 0,
             netAmount,
             totalCostAtSale,
+            profitBasis: "ex_gst",
             returnedProfitReversed: 0,
             profitAtSale,
             taxSnapshot,
             amountPaid: paid,
             balance: round2(netAmount - paid),
             paymentMethod,
-            paymentSummary: Array.isArray(paymentSummary) ? paymentSummary : [],
+            paymentSummary: validPaymentSummary,
+            paymentHistory: validPaymentSummary.map((l) => ({
+              method: l.method,
+              amount: Number(l.amount),
+              date: new Date(),
+              kind: "initial",
+            })),
             salespersonName: String(
               salespersonName || WHOLESALE_CUSTOMER_NAME
             ),

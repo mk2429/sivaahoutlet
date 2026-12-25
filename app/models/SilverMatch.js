@@ -92,6 +92,11 @@ const SilverMatchSchema = new mongoose.Schema(
             default: null,
         },
 
+        reversedAt: {
+            type: Date,
+            default: null,
+        },
+
         reversalReason: {
             type: String,
             trim: true,

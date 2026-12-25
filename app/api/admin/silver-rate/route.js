@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import connectDB from "@/lib/db";
 import SilverRate from "@/app/models/SilverRate";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { hasOutletAccess } from "@/lib/outlet-auth";
 
 async function isAdmin() {
   const token = (await cookies()).get("sivaah_admin_access")?.value;
@@ -11,6 +12,14 @@ async function isAdmin() {
 
 export async function GET() {
   try {
+    // Rate sirf admin ya outlet (PIN) access par — public nahi.
+    if (!(await isAdmin()) && !(await hasOutletAccess())) {
+      return NextResponse.json(
+        { success: false, message: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
     await connectDB();
 
     const rate = await SilverRate.findOne({ metal: "silver" }).lean();

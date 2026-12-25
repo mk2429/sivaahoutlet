@@ -151,6 +151,27 @@ const CustomerSchema = new mongoose.Schema(
       min: 0,
     },
 
+    // Exchange credit grams (pure silver) — cash nahi, transfer nahi,
+    // agli khareed me carry forward (offline-policies 1.3).
+    exchangeCreditGrams: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    exchangeCreditTransactions: {
+      type: [
+        {
+          type: { type: String, enum: ["credit", "debit"], required: true },
+          grams: { type: Number, required: true, min: 0 },
+          balanceAfter: { type: Number, required: true, min: 0 },
+          reason: { type: String, default: "", trim: true },
+          entryNumber: { type: String, default: "" },
+          createdAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+
     walletTransactions: {
       type: [WalletTransactionSchema],
       default: [],

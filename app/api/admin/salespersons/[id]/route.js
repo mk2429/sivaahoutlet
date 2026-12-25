@@ -5,6 +5,8 @@ import { cookies } from "next/headers";
 import connectDB from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
 import Salesperson from "@/app/models/Salesperson";
+import Sale from "@/app/models/Sale";
+import { salespersonSaleMatch } from "@/lib/salesperson";
 
 async function isAdmin() {
   const token = (await cookies()).get("sivaah_admin_access")?.value;
@@ -32,7 +34,26 @@ export async function GET(request, { params }) {
       );
     }
 
-    return NextResponse.json({ salesperson });
+    const linkedSales = await Sale.find(salespersonSaleMatch(salesperson))
+      .select("billNumber netAmount amountPaid createdAt")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return NextResponse.json({
+      salesperson: {
+        ...salesperson,
+        billsCount: linkedSales.length,
+        totalSales: linkedSales.reduce(
+          (sum, sale) => sum + Number(sale.netAmount || 0),
+          0
+        ),
+        totalCollected: linkedSales.reduce(
+          (sum, sale) => sum + Number(sale.amountPaid || 0),
+          0
+        ),
+        bills: linkedSales.slice(0, 20),
+      },
+    });
   } catch (error) {
     console.error("Get salesperson error:", error);
     return NextResponse.json(
@@ -53,6 +74,33 @@ export async function PATCH(request, { params }) {
 
     const body = await request.json();
     const { id } = await params;
+
+    // Toggle-only PATCH: { isActive: true|false } — poora form nahi chahiye.
+    const isToggleOnly =
+      typeof body.isActive === "boolean" &&
+      body.name === undefined &&
+      body.mobile === undefined &&
+      body.address === undefined &&
+      body.joiningDate === undefined;
+
+    if (isToggleOnly) {
+      await connectDB();
+      const person = await Salesperson.findById(id);
+      if (!person) {
+        return NextResponse.json(
+          { message: "Salesperson not found" },
+          { status: 404 }
+        );
+      }
+      person.isActive = body.isActive;
+      await person.save();
+      return NextResponse.json({
+        message: body.isActive
+          ? "Salesperson activated and will appear in the sale dropdown."
+          : "Salesperson deactivated and will not appear in the sale dropdown.",
+        salesperson: person,
+      });
+    }
 
     const name = String(body.name || "").trim();
     const mobile = String(body.mobile || "").trim();
@@ -102,6 +150,9 @@ export async function PATCH(request, { params }) {
       `${joiningDate}T00:00:00.000Z`
     );
     salesperson.remark = remark;
+    if (typeof body.isActive === "boolean") {
+      salesperson.isActive = body.isActive;
+    }
 
     // Keep uniqueId and bills unchanged.
     await salesperson.save();

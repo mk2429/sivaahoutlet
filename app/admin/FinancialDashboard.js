@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-const CUTOVER_DATE = "2026-10-27";
+import { CUTOVER_DATE_TEXT as CUTOVER_DATE, CUTOVER_MONTH } from "../../lib/books";
 
 function localToday() {
   const d = new Date();
@@ -163,7 +163,7 @@ export default function FinancialDashboard() {
   const initialMonth = localToday().slice(0, 7);
 
   const [month, setMonth] = useState(
-    initialMonth < "2026-10" ? "2026-10" : initialMonth
+    initialMonth < CUTOVER_MONTH ? CUTOVER_MONTH : initialMonth
   );
 
   const [data, setData] = useState(null);
@@ -176,7 +176,7 @@ export default function FinancialDashboard() {
     const monthStart = `${month}-01`;
 
     const from =
-      month === "2026-10" ? CUTOVER_DATE : monthStart;
+      month === CUTOVER_MONTH ? CUTOVER_DATE : monthStart;
 
     const to =
       month === localToday().slice(0, 7)
@@ -328,7 +328,7 @@ export default function FinancialDashboard() {
 
           <input
             type="month"
-            min="2026-10"
+            min={CUTOVER_MONTH}
             max={localToday().slice(0, 7)}
             value={month}
             onChange={(e) => setMonth(e.target.value)}
@@ -428,23 +428,28 @@ export default function FinancialDashboard() {
 
           <Section
             title="2. Profit calculation"
-            subtitle="The blueprint's replacement-cost method. Confirmed profit and estimated profit are shown separately."
+            subtitle="One definition: Sales (excl. GST) − Replacement cost − Exchange reversal + Other income + Silver adjustment − Expenses = Net profit. GST payable is excluded from profit."
           >
             <div style={styles.profitGrid}>
               <div style={styles.profitPanel}>
                 <div style={styles.profitLine}>
-                  <span>Sales revenue excluding GST</span>
+                  <span>Sales (excl. GST) · GST payable {money(profit.gstPayable)} shown separately</span>
                   <strong>{money(profit.salesRevenue)}</strong>
                 </div>
 
                 <div style={styles.profitLine}>
-                  <span>Less: replacement cost of pieces sold</span>
+                  <span>Less: replacement cost (sale-day rate + making + packaging)</span>
                   <strong>− {money(profit.replacementCost)}</strong>
                 </div>
 
                 <div style={{ ...styles.profitLine, ...styles.subtotal }}>
-                  <span>Operating margin</span>
+                  <span>Gross profit (before other income, expenses and silver adjustment)</span>
                   <strong>{money(profit.operatingMargin)}</strong>
+                </div>
+
+                <div style={styles.profitLine}>
+                  <span>Add: other income</span>
+                  <strong>{money(profit.otherIncome)}</strong>
                 </div>
 
                 <div style={styles.profitLine}>
@@ -458,7 +463,7 @@ export default function FinancialDashboard() {
                 </div>
 
                 <div style={{ ...styles.profitLine, ...styles.totalLine }}>
-                  <span>REAL PROFIT · CONFIRMED</span>
+                  <span>NET PROFIT · CONFIRMED</span>
                   <strong>{money(profit.confirmedRealProfit)}</strong>
                 </div>
 

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "../../../../lib/outlet-auth";
 import mongoose from "mongoose";
 
 import connectDB from "../../../../lib/db";
@@ -6,27 +7,18 @@ import connectDB from "../../../../lib/db";
 import Product from "../../../models/Product";
 import Customer from "../../../models/Customer";
 import Discount from "../../../models/Discount";
+import { discountEndInstant } from "../../../../lib/discount";
 
-function roundSellingPrice(price) {
-  if (!Number.isFinite(price) || price <= 0) return null;
-
-  const hundred = Math.floor(price / 100) * 100;
-  const remainder = price - hundred;
-
-  return remainder < 50 ? hundred - 1 : hundred + 99;
-}
-
-function decodeBatch(batchId) {
-  const id = String(batchId || "");
-
-  if (!/^\d{14}$/.test(id)) return null;
-
-  return {
-    labourPerGram: Number(id.slice(11, 14)),
-  };
-}
+// Ek hi selling price har jagah: lib/pricing calculatePiecePricing
+// (dashboard wala sp). Pehle yahan 15% wala alag formula tha, isliye
+// sale page par ₹1,699 aur dashboard par ₹1,799 dikhta tha.
+import {
+  decodeBatchId,
+  calculatePiecePricing,
+} from "../../../../lib/pricing";
 
 export async function GET() {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     await connectDB();
 
@@ -49,7 +41,7 @@ export async function GET() {
       for (const piece of product.pieces || []) {
         if (piece.status !== "inStock") continue;
 
-        const batch = decodeBatch(piece.batchId);
+        const batch = decodeBatchId(piece.batchId);
 
         if (!batch || silverRate <= 0) continue;
 
@@ -57,14 +49,17 @@ export async function GET() {
 
         if (!Number.isFinite(weight) || weight <= 0) continue;
 
-        const costToday = weight * (silverRate + batch.labourPerGram) + 50;
-
-        const listPrice = roundSellingPrice(
-          costToday / ((1 - 0.15) * (1 - 0.25))
-        );
+        const pricing = calculatePiecePricing({
+          weight,
+          batch,
+          currentSilverRate: silverRate,
+        });
+        const listPrice = pricing.sp;
 
         if (!listPrice) continue;
 
+        // Exchange me sirf listPrice chahiye (purana silver paise me
+        // minus hota hai). Batch labour cost salesperson ko kabhi nahi.
         pieces.push({
           productId: String(product._id),
           pieceId: String(piece._id),
@@ -86,6 +81,7 @@ export async function GET() {
         whatsappNumber: customer.whatsappNumber || "",
         address: customer.address || "",
         walletBalance: Number(customer.walletBalance || 0),
+        exchangeCreditGrams: Number(customer.exchangeCreditGrams || 0),
       })),
 
       pieces,
@@ -101,7 +97,7 @@ export async function GET() {
         minBillAmount: Number(discount.minBillAmount || 0),
         minWeightGrams: Number(discount.minWeightGrams || 0),
         startDate: discount.startDate || null,
-        endDate: discount.endDate || null,
+        endDate: discountEndInstant(discount.endDate)?.toISOString() || null,
       })),
 
       silverRate,

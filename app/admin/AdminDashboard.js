@@ -21,10 +21,12 @@ const sections = [
   ["Sales & Bills", "Quick inline view of outlet invoices and returns."],
   ["Salespersons", "Add names, mobile numbers and addresses; view their bills."],
   ["Products & Inventory", "Catalogue, stock receipts and stock movements."],
+  ["Silver Exchange History", "Exchanges are completed by salespersons on the sale dashboard. This page shows records only.", "/admin/exchange"],
+  ["Stock Check Sheet", "Physically verify each piece and mark it present, missing, or damaged.", "/admin/stock-check"],
   ["Pricing Inventory", "View piece-wise costs, selling prices and margins."],
   ["Opening Balances", "Set up and verify the starting financial position."],
   ["Monthly Closing", "Review monthly financial snapshots and closing history."],
-  ["Financial Dashboard", "Review monthly financies"],
+  ["Financial Dashboard", "Review monthly finances"],
   ["Silver Matching", "Match sold silver with replacement purchases and calculate silver adjustments."],
   ["Jewellery Ledger", "Track silver stock movements, weights and acquisition rates."],
   ["Silver Rate", "Set today's silver rate per gram for product pricing."],
@@ -37,6 +39,7 @@ export default function AdminDashboard() {
   const router = useRouter();
   const [activePage, setActivePage] = useState("Dashboard");
   const [silverRate, setSilverRate] = useState(null);
+  const [silverRateLoading, setSilverRateLoading] = useState(true);
   const [dashboardStats, setDashboardStats] = useState(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
 
@@ -73,6 +76,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     async function loadSilverRate() {
       try {
+        setSilverRateLoading(true);
         const response = await fetch("/api/admin/silver-rate", {
           cache: "no-store",
         });
@@ -84,6 +88,8 @@ export default function AdminDashboard() {
         }
       } catch (error) {
         console.error("Failed to load silver rate:", error);
+      } finally {
+        setSilverRateLoading(false);
       }
     }
 
@@ -228,7 +234,7 @@ export default function AdminDashboard() {
                       ? "Loading..."
                       : "—"}
                   </h3>
-                  <p>Completed bills · Today</p>
+                  <p>Completed bills · Today{dashboardStats && Number(dashboardStats.todaySales)===0 && dashboardStats.lastSale ? ` · Last sale: ${dashboardStats.lastSale.billNumber} ₹${Number(dashboardStats.lastSale.netAmount).toLocaleString("en-IN")} (${new Date(dashboardStats.lastSale.createdAt).toLocaleDateString("en-IN")})` : dashboardStats?.yesterdayBills ? ` · Yesterday: ₹${Number(dashboardStats.yesterdaySales).toLocaleString("en-IN")}` : ""}</p>
                 </article>
 
                 <article className="stat-card">
@@ -241,15 +247,11 @@ export default function AdminDashboard() {
                       : "—"}
                   </h3>
                   <p>
-                    Cash: ₹
-                    {Number(dashboardStats?.cashReceived || 0).toLocaleString(
-                      "en-IN"
-                    )}
-                    {" · "}
-                    UPI: ₹
-                    {Number(dashboardStats?.upiReceived || 0).toLocaleString(
-                      "en-IN"
-                    )}
+                    {dashboardStats
+                      ? `Cash: ₹${Number(dashboardStats.cashReceived || 0).toLocaleString("en-IN")} · UPI: ₹${Number(dashboardStats.upiReceived || 0).toLocaleString("en-IN")}`
+                      : dashboardLoading
+                        ? "Loading..."
+                        : "—"}
                   </p>
                 </article>
 
@@ -269,7 +271,7 @@ export default function AdminDashboard() {
 
                 <article className="stat-card">
                   <span className="stat-label">
-                    TODAY&apos;S PROFIT · INSTANT CP
+                    TODAY'S GROSS PROFIT (EXCL. GST, BEFORE EXPENSES)
                   </span>
                   <h3
                     style={{
@@ -279,7 +281,7 @@ export default function AdminDashboard() {
                           : undefined,
                     }}
                   >
-                    {dashboardStats
+                    {dashboardStats && dashboardStats.instantProfit != null
                       ? `₹${Number(dashboardStats.instantProfit).toLocaleString(
                           "en-IN",
                           {
@@ -293,7 +295,9 @@ export default function AdminDashboard() {
                   <p>
                     {dashboardStats
                       ? `${dashboardStats.soldPiecesCount} pieces sold`
-                      : "Today's sold pieces"}
+                      : dashboardLoading
+                        ? "Loading..."
+                        : "Today's sold pieces"}
                     {dashboardStats?.itemsWithUnknownCost > 0
                       ? ` · ${dashboardStats.itemsWithUnknownCost} cost unknown`
                       : ""}
@@ -312,9 +316,11 @@ export default function AdminDashboard() {
                 <span className="stat-label">TODAY&apos;S SILVER RATE</span>
 
                 <h3 style={{ fontSize: "28px", marginTop: "8px" }}>
-                  {silverRate !== null
-                    ? `₹${Number(silverRate).toLocaleString("en-IN")}/g`
-                    : "Rate not set"}
+                  {silverRateLoading
+                    ? "Loading..."
+                    : silverRate !== null
+                      ? `₹${Number(silverRate).toLocaleString("en-IN")}/g`
+                      : "Rate not set"}
                 </h3>
 
                 <p>Current saved rate per gram</p>

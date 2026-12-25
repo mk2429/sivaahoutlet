@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import "./sale.css";
 import Link from "next/link";
+import {
+  calculateCreditGrams,
+  calculateLifetimeExchange,
+} from "@/lib/exchange";
 
 const money = (value) =>
   new Intl.NumberFormat("en-IN", {
@@ -72,7 +76,11 @@ function getDiscountStatus(discount, context) {
 
   if (discount.applicability === "sku") {
     const matches = selectedPieces.some((piece) =>
-      (discount.skus || []).includes(piece.sku)
+      (discount.skus || []).some(
+        (sku) =>
+          String(sku || "").trim().toUpperCase() ===
+          String(piece.sku || "").trim().toUpperCase()
+      )
     );
 
     if (!matches) {
@@ -107,6 +115,23 @@ export default function SaleDashboard() {
   // Customer wallet toggle
   const [useWallet, setUseWallet] = useState(false);
 
+  // Exchange: 7-day replace / lifetime old silver exchange.
+  // Both select the old item from sold pieces.
+  const [exchangeMode, setExchangeMode] = useState("seven");
+  const [silverRate, setSilverRate] = useState(0);
+  const [oldModalOpen, setOldModalOpen] = useState(false);
+  const [oldSearch, setOldSearch] = useState("");
+  const [oldResults, setOldResults] = useState([]);
+  const [oldSearching, setOldSearching] = useState(false);
+  const [oldSearched, setOldSearched] = useState(false);
+  const [selectedOld, setSelectedOld] = useState(null);
+  const [actualWeight, setActualWeight] = useState("");
+  const [weightReason, setWeightReason] = useState("");
+  const [nonSilverWeight, setNonSilverWeight] = useState("0");
+  const [conditionConfirmed, setConditionConfirmed] = useState(false);
+  const [useWalletGrams, setUseWalletGrams] = useState(false);
+  const [exchangeMessage, setExchangeMessage] = useState("");
+
   const [customerId, setCustomerId] = useState("");
   const [customerSearch, setCustomerSearch] = useState("");
   const [customerPickerOpen, setCustomerPickerOpen] = useState(false);
@@ -125,7 +150,9 @@ export default function SaleDashboard() {
   const [selected, setSelected] = useState([]);
 
   const [discountId, setDiscountId] = useState("");
-  const [salespersonName, setSalespersonName] = useState("");
+  const [salespersonId, setSalespersonId] = useState("");
+  const salespersonName =
+    salespersons.find((person) => person.id === salespersonId)?.name || "";
 
   const [splitPayment, setSplitPayment] = useState(false);
   const [singlePaymentMethod, setSinglePaymentMethod] = useState("Cash");
@@ -159,6 +186,10 @@ export default function SaleDashboard() {
           }),
         ]);
 
+      if (optionsResponse.status === 401) {
+        window.location.href = "/outlet-access";
+        return new Promise(() => {});
+      }
       const optionsResult = await optionsResponse.json();
 
       if (!optionsResponse.ok) {
@@ -172,6 +203,7 @@ export default function SaleDashboard() {
         pieces: optionsResult.pieces || [],
         discounts: optionsResult.discounts || [],
       });
+      setSilverRate(Number(optionsResult.silverRate || 0));
 
       if (replaceableResponse.ok) {
         const repResult = await replaceableResponse.json();
@@ -188,14 +220,16 @@ export default function SaleDashboard() {
           : salespersonResult.salespersons || [];
 
         const uniquePeople = people
-          .filter((person) => person && person.name)
+          .filter((person) => person && person.name && (person.id || person._id))
           .map((person) => ({
+            id: String(person.id || person._id),
+            uniqueId: person.uniqueId || "",
             name: String(person.name).trim(),
           }))
           .filter((person) => person.name)
           .filter(
             (person, index, all) =>
-              all.findIndex((p) => p.name === person.name) === index
+              all.findIndex((p) => p.id === person.id) === index
           )
           .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -240,6 +274,7 @@ export default function SaleDashboard() {
 
   useEffect(() => {
     setUseWallet(false);
+    setUseWalletGrams(false);
   }, [customerId]);
 
   const filteredReplaceableItems = useMemo(() => {
@@ -273,9 +308,14 @@ export default function SaleDashboard() {
     const pieces = !q
       ? data.pieces
       : data.pieces.filter((piece) =>
-          [piece.name, piece.sku, piece.category, piece.batchId].some(
-            (value) => String(value || "").toLowerCase().includes(q)
-          )
+          [
+            piece.name,
+            piece.sku,
+            piece.category,
+            piece.batchId,
+            Number(piece.weight || 0).toFixed(3),
+            String(piece.weight || ""),
+          ].some((value) => String(value || "").toLowerCase().includes(q))
         );
 
     return pieces.slice(0, q ? 150 : 100);
@@ -344,7 +384,11 @@ export default function SaleDashboard() {
             piece.category
           );
         } else if (selectedDiscount.applicability === "sku") {
-          eligible = (selectedDiscount.skus || []).includes(piece.sku);
+          eligible = (selectedDiscount.skus || []).some(
+            (sku) =>
+              String(sku || "").trim().toUpperCase() ===
+              String(piece.sku || "").trim().toUpperCase()
+          );
         }
 
         if (!eligible) return sum;
@@ -390,8 +434,58 @@ export default function SaleDashboard() {
       ? Math.min(customerWalletBalance, afterReplacement)
       : 0;
 
+  // Old silver exchange: credit grams = (actual weight - stone weight) x 92.5%.
+  // Old item value = credit grams x today's system rate (GST inclusive).
+  // Payable = new item price (GST inclusive) - old item value.
+  const isLifetime = exchangeMode === "lifetime";
+  const billWeight = Number(selectedOld?.weight || 0);
+  // Broken items: actual weighed weight can be entered.
+  // Credit is based on actual weight, not bill weight.
+  const oldWeight =
+    actualWeight === "" ? billWeight : Number(actualWeight || 0);
+  const weightDiff = Math.round((billWeight - oldWeight) * 1000) / 1000;
+  // 925 only - purity fixed at 92.5%.
+  const { creditGrams: oldCreditGrams } = calculateCreditGrams({
+    weight: oldWeight,
+    nonSilverWeight: Number(nonSilverWeight || 0),
+  });
+  const customerCreditGrams = Math.max(
+    0,
+    Number(selectedCustomer?.exchangeCreditGrams || 0)
+  );
+  const walletGramsUsed =
+    isLifetime && useWalletGrams ? customerCreditGrams : 0;
+  const newPieceForExchange =
+    selectedPieces.length === 1 ? selectedPieces[0] : null;
+  const exchangeCalc =
+    isLifetime && newPieceForExchange && oldWeight > 0 && silverRate > 0
+      ? calculateLifetimeExchange({
+          creditGrams: oldCreditGrams,
+          walletGramsUsed,
+          newItemPrice: Number(newPieceForExchange.listPrice || 0),
+          discountAmount: discountTotal,
+          silverRate,
+        })
+      : null;
+
+  const walletRupeesApplied =
+    isLifetime && useWallet && exchangeCalc
+      ? Math.min(
+          customerWalletBalance,
+          Math.round(exchangeCalc.payableByCustomer || 0)
+        )
+      : 0;
+
   // Final cash/UPI payable at counter
-  const finalPayable = Math.max(0, afterReplacement - walletApplied);
+  const finalPayable = isLifetime
+    ? exchangeCalc
+      ? Math.max(
+          0,
+          Math.round(exchangeCalc.payableByCustomer || 0) -
+            walletRupeesApplied
+        )
+      : net
+    : Math.max(0, afterReplacement - walletApplied);
 
   const amountPaid = splitPayment
     ? payments.reduce(
@@ -402,11 +496,38 @@ export default function SaleDashboard() {
     : Math.max(0, Math.round(Number(singlePaymentAmount || 0)));
 
   const balance = Math.max(0, finalPayable - amountPaid);
+  const paymentExceedsPayable = amountPaid > finalPayable;
+  const oldItemError = isLifetime ? validateOldItem() : "";
+  const completionIssues = [
+    !customerId ? "Select a customer" : "",
+    isLifetime && selectedPieces.length !== 1
+      ? "Select one new item"
+      : !isLifetime && selectedPieces.length === 0
+        ? "Select at least one item"
+        : "",
+    isLifetime && !selectedOld ? "Select the old item" : "",
+    isLifetime && selectedOld && oldItemError ? oldItemError : "",
+    isLifetime && silverRate <= 0 ? "Silver rate is unavailable" : "",
+    !salespersonId ? "Select a salesperson" : "",
+    paymentExceedsPayable
+      ? "Total payment cannot exceed the payable amount"
+      : "",
+  ].filter(Boolean);
+  const canComplete = completionIssues.length === 0;
 
   useEffect(() => {
     if (!splitPayment) {
       setSinglePaymentAmount(String(finalPayable));
+      return;
     }
+    // Payable changed (item, discount, replace/exchange or wallet):
+    // reset the split so stale rows can never over-collect.
+    setPayments((previous) =>
+      previous.map((payment, index) => ({
+        ...payment,
+        amount: index === 0 ? String(finalPayable) : "0",
+      }))
+    );
   }, [finalPayable, splitPayment]);
 
   function togglePiece(piece) {
@@ -430,6 +551,139 @@ export default function SaleDashboard() {
 
   function removeReplacementItem(key) {
     setSelectedReplacements((prev) => prev.filter((r) => r.key !== key));
+  }
+
+  async function searchOldItems(queryOverride) {
+    // Same sold-items list as 7-Day Replace, without the 7-day limit.
+    const q = (queryOverride ?? oldSearch).trim();
+    setOldSearching(true);
+    setError("");
+    try {
+      const res = await fetch(
+        `/api/outlet/replaceable-items?scope=all&q=${encodeURIComponent(q)}`,
+        { cache: "no-store" }
+      );
+      if (res.status === 401) {
+        window.location.href = "/outlet-access";
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok || !json.success)
+        throw new Error(json.error || "Sold item not found.");
+      setOldResults(json.items || []);
+      setOldSearched(true);
+    } catch (err) {
+      setError(err.message || "Old item search failed.");
+    } finally {
+      setOldSearching(false);
+    }
+  }
+
+  function selectOldItem(item) {
+    setSelectedOld(item);
+    setActualWeight(String(item.weight ?? ""));
+    setWeightReason("");
+    setOldModalOpen(false);
+    setOldSearch("");
+    setOldResults([]);
+    setOldSearched(false);
+    // Default to the customer on the original bill.
+    if (!customerId && item.customerId) setCustomerId(item.customerId);
+  }
+
+  function oldItemPayload() {
+    return {
+      saleId: selectedOld?.saleId || null,
+      pieceId: selectedOld?.pieceId || null,
+      actualReturnedWeight: oldWeight,
+      weightDifferenceReason: weightReason.trim(),
+      nonSilverWeight: Number(nonSilverWeight || 0),
+      conditionConfirmed,
+    };
+  }
+
+  function validateOldItem() {
+    if (!selectedOld)
+      return "Select the old item.";
+    if (!Number.isFinite(oldWeight) || oldWeight <= 0)
+      return "Enter a valid weight.";
+    if (oldWeight > billWeight + 0.001)
+      return "Weight exceeds the bill weight.";
+    if (weightDiff > 0.001 && !weightReason.trim())
+      return "Enter the reason.";
+    if (Number(nonSilverWeight || 0) >= oldWeight && oldWeight > 0)
+      return "Stone weight must be less than the item weight.";
+    if (!conditionConfirmed)
+      return "Confirm the item condition.";
+    return "";
+  }
+
+  async function submitExchange(paymentSummary, paymentMethod) {
+    // The exchange API handles billing, wallet credit, returned stock and ledger.
+    const oldError = validateOldItem();
+    if (oldError) {
+      setError(oldError);
+      return;
+    }
+    if (isLifetime) {
+      if (selectedPieces.length !== 1) {
+        setError("Select only one new item for exchange.");
+        return;
+      }
+      if (!exchangeCalc) {
+        setError("Unable to calculate. Check the silver rate and old item weight.");
+        return;
+      }
+      if (exchangeCalc.surplusRupees > 0 && !customerId) {
+        setError("Select a customer for the wallet credit.");
+        return;
+      }
+    }
+    setSaving(true);
+    setError("");
+    setExchangeMessage("");
+    try {
+      const res = await fetch("/api/outlet/exchange", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "lifetime_exchange",
+          customerId: customerId || null,
+          ...oldItemPayload(),
+          useWalletGrams,
+          useWallet,
+          discountId: discountId || null,
+          newPiece: newPieceForExchange
+            ? {
+                productId: newPieceForExchange.productId,
+                pieceId: newPieceForExchange.pieceId,
+              }
+            : null,
+          paymentMethod,
+          paymentSummary,
+          amountPaid,
+          salespersonId,
+          salespersonName,
+        }),
+      });
+      if (res.status === 401) {
+        window.location.href = "/outlet-access";
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok || !json.success)
+        throw new Error(json.error || "Exchange could not be saved.");
+      if (json.sale?.id) {
+        window.location.href = `/sale/invoice/${encodeURIComponent(json.sale.id)}`;
+        return;
+      }
+      setExchangeMessage(json.message || "Exchange completed.");
+      setSaving(false);
+      loadOptions();
+    } catch (err) {
+      setError(err.message || "Exchange could not be saved.");
+      setSaving(false);
+    }
   }
 
   function enterSplitPayment() {
@@ -557,11 +811,11 @@ export default function SaleDashboard() {
       window.alert("Please select a customer before creating the bill.");
       return;
     }
-    if (!salespersonName.trim()) {
+    if (!salespersonId || !salespersonName.trim()) {
       window.alert("Please select a salesperson.");
       return;
     }
-    if (!selectedPieces.length) {
+    if (!isLifetime && !selectedPieces.length) {
       setError("Select at least one jewellery piece.");
       return;
     }
@@ -618,6 +872,11 @@ export default function SaleDashboard() {
         ? "Split"
         : distinctMethods[0] || singlePaymentMethod || "Cash";
 
+    if (isLifetime) {
+      await submitExchange(paymentSummary, paymentMethod);
+      return;
+    }
+
     setSaving(true);
 
     try {
@@ -642,6 +901,7 @@ export default function SaleDashboard() {
           paymentMethod,
           amountPaid,
           paymentSummary,
+          salespersonId,
           salespersonName,
         }),
       });
@@ -681,7 +941,6 @@ export default function SaleDashboard() {
         <div>
           <div className="sale-eyebrow">SIVAAH OUTLET</div>
           <h1>New Sale</h1>
-          <p>Select the customer, exact jewellery pieces and payment.</p>
         </div>
 
         <Link href="/" className="sale-home-button">
@@ -826,11 +1085,9 @@ export default function SaleDashboard() {
             >
               <div>
                 <strong style={{ color: "#065f46" }}>
-                  Wallet Balance Available: {money(customerWalletBalance)}
+                  Wallet: {money(customerWalletBalance)}
                 </strong>
-                <div style={{ color: "#047857", fontSize: "12px" }}>
-                  Redeem against this purchase
-                </div>
+                
               </div>
               <label
                 style={{
@@ -970,7 +1227,7 @@ export default function SaleDashboard() {
             )}
           </div>
 
-          {/* REPLACE / EXCHANGE SECTION (BELOW SELECTED NEW ITEMS) */}
+          {/* REPLACE / EXCHANGE */}
           <div
             style={{
               marginTop: "12px",
@@ -981,50 +1238,186 @@ export default function SaleDashboard() {
               background: "#fafafa",
             }}
           >
+            <strong style={{ fontSize: "13px" }}>Replace / Exchange</strong>
             <div
               style={{
                 display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "8px",
+                gap: "6px",
+                marginTop: "8px",
+                flexWrap: "wrap",
               }}
             >
-              <div>
-                <strong style={{ fontSize: "13px" }}>
-                  Replace Sold Item
-                </strong>
-                <div style={{ fontSize: "11px", color: "#6b7280" }}>
-                  Search any unworn item sold in the last 7 days
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setReplaceSearch("");
-                  setReplaceModalOpen(true);
-                }}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: "8px",
-                  border: "1px solid #111827",
-                  background: "#111827",
-                  color: "#fff",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                ⇄ Replace
-              </button>
+              {[
+                ["seven", "7-Day Replace"],
+                ["lifetime", "Old Silver Exchange"],
+              ].map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => {
+                    setExchangeMode(mode);
+                    setError("");
+                    setExchangeMessage("");
+                  }}
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: "999px",
+                    border: "1px solid #111827",
+                    background:
+                      exchangeMode === mode ? "#111827" : "#fff",
+                    color: exchangeMode === mode ? "#fff" : "#111827",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
 
-            {selectedReplacements.length > 0 && (
-              <div style={{ marginTop: "10px", display: "grid", gap: "8px" }}>
-                {selectedReplacements.map((rep) => (
-                  <div
-                    key={rep.key}
+            {exchangeMessage && (
+              <div
+                style={{
+                  marginTop: "10px",
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  background: "#ecfdf5",
+                  border: "1px solid #6ee7b7",
+                  color: "#065f46",
+                  fontSize: "13px",
+                }}
+              >
+                {exchangeMessage}
+              </div>
+            )}
+
+            {exchangeMode === "seven" && (
+              <>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    marginTop: "10px",
+                  }}
+                >
+                  <div style={{ fontSize: "11px", color: "#6b7280" }}>Last 7 days</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReplaceSearch("");
+                      setReplaceModalOpen(true);
+                    }}
                     style={{
+                      padding: "6px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #111827",
+                      background: "#111827",
+                      color: "#fff",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    ⇄ Replace
+                  </button>
+                </div>
+
+                {selectedReplacements.length > 0 && (
+                  <div style={{ marginTop: "10px", display: "grid", gap: "8px" }}>
+                    {selectedReplacements.map((rep) => (
+                      <div
+                        key={rep.key}
+                        style={{
+                          padding: "8px 10px",
+                          borderRadius: "8px",
+                          background: "#fff",
+                          border: "1px solid #e5e7eb",
+                          fontSize: "12px",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "8px",
+                        }}
+                      >
+                        <div>
+                          <strong>{rep.name}</strong>
+                          <div style={{ color: "#6b7280" }}>
+                            Bill: {rep.billNumber} · {rep.weight.toFixed(3)} g ·{" "}
+                            {rep.customerName}
+                          </div>
+                        </div>
+                        <div style={{ textAlign: "right" }}>
+                          <strong style={{ color: "#b91c1c", display: "block" }}>
+                            − {money(rep.creditValue)}
+                          </strong>
+                          <button
+                            type="button"
+                            onClick={() => removeReplacementItem(rep.key)}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "#dc2626",
+                              fontSize: "11px",
+                              cursor: "pointer",
+                              padding: 0,
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {isLifetime && (
+              <div style={{ marginTop: "10px", fontSize: "12px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                  }}
+                >
+                  <div style={{ fontSize: "11px", color: "#6b7280" }}>
+                    Rate: {silverRate ? `₹${silverRate}/g` : "—"}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOldSearch("");
+                      setOldResults([]);
+                      setOldSearched(false);
+                      setOldModalOpen(true);
+                      searchOldItems("");
+                    }}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #111827",
+                      background: "#111827",
+                      color: "#fff",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    ⇄ Old Item
+                  </button>
+                </div>
+
+                {selectedOld && (
+                  <div
+                    style={{
+                      marginTop: "10px",
                       padding: "8px 10px",
                       borderRadius: "8px",
                       background: "#fff",
@@ -1037,47 +1430,129 @@ export default function SaleDashboard() {
                     }}
                   >
                     <div>
-                      <strong>{rep.name}</strong>
+                      <strong>{selectedOld.name}</strong>
                       <div style={{ color: "#6b7280" }}>
-                        Bill: {rep.billNumber} · {rep.weight.toFixed(3)} g ·{" "}
-                        {rep.customerName}
+                        Bill: {selectedOld.billNumber} · {oldWeight.toFixed(3)} g
                       </div>
-                      <span
-                        style={{
-                          display: "inline-block",
-                          marginTop: "3px",
-                          fontSize: "10px",
-                          fontWeight: 600,
-                          color: "#065f46",
-                          background: "#ecfdf5",
-                          padding: "1px 6px",
-                          borderRadius: "4px",
-                        }}
-                      >
-                        ✓ Returns to Stock
-                      </span>
                     </div>
-                    <div style={{ textAlign: "right" }}>
-                      <strong style={{ color: "#b91c1c", display: "block" }}>
-                        − {money(rep.creditValue)}
-                      </strong>
-                      <button
-                        type="button"
-                        onClick={() => removeReplacementItem(rep.key)}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          color: "#dc2626",
-                          fontSize: "11px",
-                          cursor: "pointer",
-                          padding: 0,
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedOld(null);
+                        setActualWeight("");
+                        setWeightReason("");
+                      }}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "#dc2626",
+                        fontSize: "11px",
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      Remove
+                    </button>
                   </div>
-                ))}
+                )}
+
+                {selectedOld && (
+                  <div style={{ marginTop: "8px" }}>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "8px",
+                      }}
+                    >
+                      <label>
+                        Weight (g) *
+                        <input
+                          className="sale-search"
+                          type="number"
+                          min="0"
+                          step="0.001"
+                          value={actualWeight}
+                          onChange={(e) => setActualWeight(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    {oldWeight > billWeight + 0.001 && (
+                      <div style={{ marginTop: "4px", color: "#b91c1c", fontWeight: 600 }}>
+                        Weight exceeds the bill weight.
+                      </div>
+                    )}
+                    {weightDiff > 0.001 && (
+                      <label style={{ display: "block", marginTop: "8px" }}>
+                        Reason *
+                        <input
+                          className="sale-search"
+                          type="text"
+                          placeholder="Broken / missing part"
+                          value={weightReason}
+                          onChange={(e) => setWeightReason(e.target.value)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: "8px",
+                    marginTop: "8px",
+                  }}
+                >
+                  <label>
+                    Stone Weight (g)
+                    <input
+                      className="sale-search"
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      value={nonSilverWeight}
+                      onChange={(e) => setNonSilverWeight(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <label
+                  style={{
+                    display: "flex",
+                    gap: "6px",
+                    alignItems: "center",
+                    marginTop: "10px",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={conditionConfirmed}
+                    onChange={(e) => setConditionConfirmed(e.target.checked)}
+                  />
+                  925 silver · condition confirmed *
+                </label>
+
+                {customerCreditGrams > 0 && (
+                  <label
+                    style={{
+                      display: "flex",
+                      gap: "6px",
+                      alignItems: "center",
+                      marginTop: "10px",
+                      color: "#065f46",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={useWalletGrams}
+                      onChange={(e) => setUseWalletGrams(e.target.checked)}
+                    />
+                    Wallet credit ({customerCreditGrams.toFixed(3)} g)
+                  </label>
+                )}
               </div>
             )}
           </div>
@@ -1114,12 +1589,64 @@ export default function SaleDashboard() {
             ))}
           </select>
 
-          <p className="sale-help">
-            Ineligible discounts are shown but cannot be selected. Eligibility
-            is checked again by the server. The discount is capped at 15% per
-            eligible item.
-          </p>
+          {isLifetime && (
+            <div className="sale-totals">
+              {exchangeCalc ? (
+                <>
+                  <div>
+                    <span>Pieces</span>
+                    <strong>{selectedPieces.length}</strong>
+                  </div>
+                  <div>
+                    <span>Total weight</span>
+                    <strong>{totalWeight.toFixed(3)} g</strong>
+                  </div>
+                  <div>
+                    <span>Subtotal</span>
+                    <strong>{money(exchangeCalc.subtotal)}</strong>
+                  </div>
+                  <div>
+                    <span>Discount</span>
+                    <strong>− {money(exchangeCalc.discountAmount)}</strong>
+                  </div>
+                  <div style={{ color: "#065f46" }}>
+                    <span>Less: Old Item Value</span>
+                    <strong>− {money(exchangeCalc.creditValue)}</strong>
+                  </div>
+                  {exchangeCalc.walletCreditValue > 0 && (
+                    <div style={{ color: "#065f46" }}>
+                      <span>Less: Wallet Credit</span>
+                      <strong>− {money(exchangeCalc.walletCreditValue)}</strong>
+                    </div>
+                  )}
+                  {walletRupeesApplied > 0 && (
+                    <div style={{ color: "#065f46" }}>
+                      <span>Less: Wallet Redeemed</span>
+                      <strong>− {money(walletRupeesApplied)}</strong>
+                    </div>
+                  )}
+                  {exchangeCalc.surplusRupees > 0 && (
+                    <div style={{ color: "#065f46" }}>
+                      <span>Wallet Credit</span>
+                      <strong>+ {money(exchangeCalc.surplusRupees)}</strong>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div><span>Subtotal</span><strong>{money(gross)}</strong></div>
+                  <div><span>Discount</span><strong>− {money(discountTotal)}</strong></div>
+                  <div><span>Less: Old Item Value</span><strong>− {money(oldCreditGrams * silverRate)}</strong></div>
+                </>
+              )}
+              <div className="sale-grand-total">
+                <span>Payable Now</span>
+                <strong>{money(finalPayable)}</strong>
+              </div>
+            </div>
+          )}
 
+          {exchangeMode === "seven" && (
           <div className="sale-totals">
             <div>
               <span>Pieces</span>
@@ -1166,8 +1693,10 @@ export default function SaleDashboard() {
             </div>
           </div>
 
+          )}
+
           {/* SURPLUS WALLET CREDIT NOTICE */}
-          {walletCreditToAdd > 0 && (
+          {exchangeMode === "seven" && walletCreditToAdd > 0 && (
             <div
               style={{
                 marginTop: "10px",
@@ -1180,14 +1709,9 @@ export default function SaleDashboard() {
               }}
             >
               <strong>
-                + {money(walletCreditToAdd)} Surplus Credit → Customer Wallet
+                Wallet Credit: {money(walletCreditToAdd)}
               </strong>
-              <div style={{ fontSize: "11px", marginTop: "2px" }}>
-                Returned item value exceeds new item by{" "}
-                {money(walletCreditToAdd)}. It will be added to{" "}
-                {selectedCustomer?.name || "the customer"}&apos;s wallet
-                (New balance: {money(customerWalletBalance + walletCreditToAdd)}).
-              </div>
+              
             </div>
           )}
 
@@ -1202,23 +1726,17 @@ export default function SaleDashboard() {
 
           <select
             id="salesperson"
-            value={salespersonName}
-            onChange={(event) => setSalespersonName(event.target.value)}
+            value={salespersonId}
+            onChange={(event) => setSalespersonId(event.target.value)}
+            required
           >
             <option value="">Select salesperson</option>
             {salespersons.map((person) => (
-              <option key={person.name} value={person.name}>
+              <option key={person.id} value={person.id}>
                 {person.name}
               </option>
             ))}
           </select>
-
-          {salespersons.length === 0 && (
-            <p className="sale-help">
-              No salesperson names were returned. Check that
-              /api/outlet/salespersons is available.
-            </p>
-          )}
 
           {!splitPayment ? (
             <div className="sale-single-payment">
@@ -1353,17 +1871,29 @@ export default function SaleDashboard() {
             </div>
           </div>
 
+          {paymentExceedsPayable && (
+            <div className="sale-alert" role="alert">
+              Total payment cannot exceed the payable amount.
+            </div>
+          )}
+
+          {!canComplete && (
+            <p style={{ color: "#6b7280", fontSize: "12px", margin: "8px 0" }}>
+              {completionIssues.join(" · ")}
+            </p>
+          )}
+
           <button
             className="sale-submit"
             type="submit"
-            disabled={saving || selectedPieces.length === 0}
+            disabled={saving || !canComplete}
           >
-            {saving ? "Recording Sale…" : "Complete Sale & Open Invoice"}
+            {saving
+              ? "Saving…"
+              : isLifetime
+              ? "Complete Exchange"
+              : "Complete Sale & Open Invoice"}
           </button>
-
-          <p className="sale-help">
-            Once saved, the invoice will open automatically.
-          </p>
         </aside>
       </form>
 
@@ -1383,12 +1913,8 @@ export default function SaleDashboard() {
           >
             <div className="sale-customer-modal-header">
               <div>
-                <span>EXCHANGE / RETURN (LAST 7 DAYS)</span>
-                <h2>Select Sold Item to Replace</h2>
-                <p>
-                  Search by Bill #, Product Name, SKU, Customer Name, Mobile or
-                  Weight.
-                </p>
+                
+                <h2>Replace Sold Item</h2>
               </div>
 
               <button
@@ -1405,7 +1931,7 @@ export default function SaleDashboard() {
                 className="sale-search"
                 value={replaceSearch}
                 onChange={(e) => setReplaceSearch(e.target.value)}
-                placeholder="e.g. SV/2026-27/000012, Ring, Challa, 3.12, Rahul, 98765…"
+                placeholder="Bill / name / mobile"
               />
             </div>
 
@@ -1420,7 +1946,7 @@ export default function SaleDashboard() {
             >
               {filteredReplaceableItems.length === 0 ? (
                 <p className="sale-empty">
-                  No replaceable sold items found in the last 7 days.
+                  No items found.
                 </p>
               ) : (
                 filteredReplaceableItems.map((item) => (
@@ -1463,11 +1989,155 @@ export default function SaleDashboard() {
                           fontSize: "14px",
                         }}
                       >
-                        Credit: {money(item.creditValue)}
+                        − {money(item.creditValue)}
                       </strong>
                       <button
                         type="button"
                         onClick={() => addReplacementItem(item)}
+                        style={{
+                          marginTop: "4px",
+                          padding: "5px 12px",
+                          borderRadius: "8px",
+                          border: "none",
+                          background: "#111827",
+                          color: "#fff",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Select
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* MODAL: OLD ITEM FROM SOLD PIECES (ANY AGE) */}
+      {oldModalOpen && (
+        <div
+          className="sale-customer-modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setOldModalOpen(false);
+            }
+          }}
+        >
+          <section
+            className="sale-customer-modal"
+            style={{ maxWidth: "600px", width: "95%" }}
+          >
+            <div className="sale-customer-modal-header">
+              <div>
+                
+                <h2>Old Item</h2>
+              </div>
+
+              <button type="button" onClick={() => setOldModalOpen(false)}>
+                ×
+              </button>
+            </div>
+
+            <div style={{ marginTop: "12px", display: "flex", gap: "6px" }}>
+              <input
+                autoFocus
+                className="sale-search"
+                style={{ flex: 1 }}
+                value={oldSearch}
+                onChange={(e) => setOldSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    searchOldItems();
+                  }
+                }}
+                placeholder="Bill / name / mobile"
+              />
+              <button
+                type="button"
+                onClick={() => searchOldItems()}
+                disabled={oldSearching}
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #111827",
+                  background: "#111827",
+                  color: "#fff",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {oldSearching ? "…" : "Search"}
+              </button>
+            </div>
+
+            <div
+              style={{
+                marginTop: "12px",
+                maxHeight: "360px",
+                overflowY: "auto",
+                display: "grid",
+                gap: "8px",
+              }}
+            >
+              {oldSearching ? (
+                <p className="sale-empty">…</p>
+              ) : oldResults.length === 0 ? (
+                <p className="sale-empty">
+                  "No items found."
+                </p>
+              ) : (
+                oldResults.map((item) => (
+                  <div
+                    key={item.key}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "12px",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      border: "1px solid #e5e7eb",
+                      background: "#fff",
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ display: "block", fontSize: "14px" }}>
+                        {item.name}
+                      </strong>
+                      <small style={{ color: "#4b5563", display: "block" }}>
+                        Bill: <b>{item.billNumber}</b> ·{" "}
+                        {new Date(item.saleDate).toLocaleDateString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        })}{" "}
+                        · Weight: <b>{item.weight.toFixed(3)} g</b>
+                      </small>
+                      <small style={{ color: "#6b7280", display: "block" }}>
+                        SKU: {item.sku || "N/A"} · Buyer: {item.customerName}
+                        {item.customerPhone ? ` (${item.customerPhone})` : ""}
+                      </small>
+                    </div>
+
+                    <div style={{ textAlign: "right" }}>
+                      <strong
+                        style={{
+                          display: "block",
+                          color: "#065f46",
+                          fontSize: "14px",
+                        }}
+                      >
+                        − {money(item.weight * 0.925 * silverRate)}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => selectOldItem(item)}
                         style={{
                           marginTop: "4px",
                           padding: "5px 12px",
@@ -1506,7 +2176,6 @@ export default function SaleDashboard() {
               <div>
                 <span>NEW CUSTOMER</span>
                 <h2>Add Customer</h2>
-                <p>Register a customer without leaving this bill.</p>
               </div>
 
               <button

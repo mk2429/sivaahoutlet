@@ -1,10 +1,12 @@
 
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "@/lib/outlet-auth";
 import mongoose from "mongoose";
 
 import connectDB from "@/lib/db";
 import Product from "@/app/models/Product";
 import Discount from "@/app/models/Discount";
+import { isDiscountExpired } from "@/lib/discount";
 
 import {
   decodeBatchId,
@@ -14,7 +16,7 @@ import {
 function isValidNow(discount, now) {
   if (!discount.active) return false;
   if (discount.startDate && new Date(discount.startDate) > now) return false;
-  if (discount.endDate && new Date(discount.endDate) < now) return false;
+  if (isDiscountExpired(discount, now)) return false;
   return true;
 }
 
@@ -119,6 +121,7 @@ function getMatchingOffers(product, weight, sp, discounts) {
 }
 
 export async function GET() {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     await connectDB();
 

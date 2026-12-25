@@ -12,29 +12,18 @@ import OutletTransaction from "../../../models/OutletTransaction";
 import Sale from "../../../models/Sale";
 import JewelleryLedger from "../../../models/JewelleryLedger";
 import SilverMatch from "../../../models/SilverMatch";
+import OutletPurchase from "../../../models/OutletPurchase";
+import Product from "../../../models/Product";
+import { profitSummary, itemProfitExGst, PROFIT_FORMULA } from "../../../../lib/profit";
+import { paymentLines } from "../../../../lib/payments";
+import { TESTING_MODE, CUTOVER_MONTH, CUTOVER_DATE, CUTOVER_DATE_TEXT, supplierPayableSummary } from "../../../../lib/books";
 
 // ============================================================
 // CONFIGURATION
 // ============================================================
 
-// Keep true while testing October -> November carry-forward.
-// Before actual go-live, change this to false.
-//
-// TESTING MODE:
-// October 2026 starts from October 27 with zero opening balances.
-//
-// LIVE MODE:
-// November 2026 starts from November 5 with zero opening balances.
-
-const TESTING_MODE = true;
-
-const CUTOVER_MONTH = TESTING_MODE ? "2026-10" : "2026-11";
-
-const CUTOVER_DATE = new Date(
-    TESTING_MODE
-        ? "2026-10-27T00:00:00+05:30"
-        : "2026-11-05T00:00:00+05:30"
-);
+// Live books open 1 December 2026 from the verified opening snapshot.
+// November records remain for stock/bill lookup only.
 
 // ============================================================
 // MONEY AND WEIGHT HELPERS
@@ -266,11 +255,10 @@ export async function GET(request) {
         let opening;
         let openingVerification;
         let openingSource;
+        let openingSnapshot = await OutletOpeningBalance.findOne({ effectiveDate: CUTOVER_DATE }).lean();
 
         if (monthKey === CUTOVER_MONTH) {
-            const snapshot = await OutletOpeningBalance.findOne({
-                effectiveDate: CUTOVER_DATE,
-            }).lean();
+            const snapshot = openingSnapshot;
 
             if (!snapshot) {
                 // System-generated zero baseline.
@@ -283,11 +271,11 @@ export async function GET(request) {
                 };
 
                 openingVerification = {
-                    verified: true,
-                    silverCountVerified: true,
+                    verified: false,
+                    silverCountVerified: false,
                 };
 
-                openingSource = "system_zero_baseline";
+                openingSource = "opening_not_entered";
             } else {
                 opening = {
                     cashPaise: snapshot.cashPaise,
@@ -316,15 +304,14 @@ export async function GET(request) {
             }).lean();
 
             if (!previousMonthClose) {
-                return NextResponse.json(
-                    {
-                        success: false,
-                        message: `Close ${previousMonthKey} before starting ${monthKey}.`,
-                    },
-                    { status: 409 }
-                );
-            }
-
+                // Preview must still show the current month even when the
+                // previous month is not closed yet. Opening is shown as
+                // zero with a clear warning; formal closing stays blocked
+                // until the previous month is closed (POST checks).
+                opening = { cashPaise: 0, bankPaise: 0, silverGrams: 0 };
+                openingVerification = { verified: false, silverCountVerified: false };
+                openingSource = "previous_month_not_closed";
+            } else {
             opening = {
                 cashPaise: Number(
                     previousMonthClose.closing.cashPaise || 0
@@ -345,6 +332,7 @@ export async function GET(request) {
             };
 
             openingSource = "previous_month_close";
+            }
         }
 
         // ====================================================
@@ -362,6 +350,7 @@ export async function GET(request) {
 
         const [
             sales,
+            cashSales,
             transactions,
             silverEntries,
             existingClose,
@@ -373,6 +362,16 @@ export async function GET(request) {
             Sale.find({
                 status: "completed",
                 createdAt: dateFilter,
+            }).lean(),
+
+            // Cash ke liye: is mahine payment aayi ho (due collection purane
+            // bill ki bhi) ya bill is mahine bana ho. Cancelled bill ki
+            // collection bhi, refund ledger entry use wapas kaategi.
+            Sale.find({
+                $or: [
+                    { createdAt: dateFilter },
+                    { "paymentHistory.date": dateFilter },
+                ],
             }).lean(),
 
             OutletTransaction.find({
@@ -422,65 +421,39 @@ export async function GET(request) {
         let cashPaise = opening.cashPaise;
         let bankPaise = opening.bankPaise;
         let salesCollectedPaise = 0;
-
         const salesWithPaymentIssues = [];
-        const validSales = [];
+        const validSales = sales;
 
+        // Due baaki hona galti nahi hai — profit accrual par hai, cash
+        // payment ki date par. Jaankari ke liye dikhao, closing roko mat.
         for (const sale of sales) {
-            const amountPaidPaise = moneyToPaise(sale.amountPaid);
-            const netAmountPaise = moneyToPaise(sale.netAmount);
-
-            if (Math.abs(amountPaidPaise - netAmountPaise) > 1) {
+            const duePaise = moneyToPaise(sale.balance);
+            if (duePaise > 1) {
                 salesWithPaymentIssues.push({
                     billNumber: sale.billNumber,
-                    reason: "Sale is not fully paid.",
+                    reason: "Customer due is outstanding — cash will be recorded in the month the due is collected.",
                     netAmount: Number(sale.netAmount) || 0,
                     amountPaid: Number(sale.amountPaid) || 0,
-                    difference: paiseToRupees(
-                        netAmountPaise - amountPaidPaise
-                    ),
+                    difference: paiseToRupees(duePaise),
+                    informational: true,
                 });
-
-                continue;
             }
-
-            const payments = getSalesPayments(sale);
-
-            const allocatedPaise = payments.reduce(
-                (sum, payment) => sum + payment.amountPaise,
-                0
-            );
-
-            if (Math.abs(allocatedPaise - amountPaidPaise) > 1) {
+            const linesTotal = paymentLines(sale).reduce((t, l) => t + moneyToPaise(l.amount), 0);
+            if (Math.abs(linesTotal - moneyToPaise(sale.amountPaid)) > 1) {
                 salesWithPaymentIssues.push({
                     billNumber: sale.billNumber,
                     reason: "Payment breakdown does not match amount paid.",
                 });
-
-                continue;
             }
+        }
 
-            if (payments.some((payment) => !paymentAccount(payment.method))) {
-                salesWithPaymentIssues.push({
-                    billNumber: sale.billNumber,
-                    reason: "Payment method is not allocated to Cash or Bank.",
-                });
-
-                continue;
-            }
-
-            validSales.push(sale);
-
-            for (const payment of payments) {
-                const account = paymentAccount(payment.method);
-
-                if (account === "cash") {
-                    cashPaise += payment.amountPaise;
-                    salesCollectedPaise += payment.amountPaise;
-                } else if (account === "bank") {
-                    bankPaise += payment.amountPaise;
-                    salesCollectedPaise += payment.amountPaise;
-                }
+        for (const sale of cashSales) {
+            for (const line of paymentLines(sale)) {
+                if (line.date < effectiveStart || line.date >= effectiveEnd) continue;
+                const amountPaise = moneyToPaise(line.amount);
+                if (line.account === "Cash") cashPaise += amountPaise;
+                else bankPaise += amountPaise;
+                salesCollectedPaise += amountPaise;
             }
         }
 
@@ -515,6 +488,26 @@ export async function GET(request) {
                 if (destination === "cash") cashPaise += amount;
                 if (destination === "bank") bankPaise += amount;
 
+                continue;
+            }
+
+            // Due collection ka cash paymentHistory se aa gaya; ledger entry sirf audit hai.
+            if (tx.type === "sale_collection") continue;
+
+            // Silver in-kind payment (account "Other", method Silver —
+            // stored entry par paymentMethod "Other" + silverGrams > 0
+            // hota hai): cash/bank ko haath nahi lagta, isliye founder
+            // ho ya outlet, unallocated me gin kar month close nahi
+            // rokega. Cash/bank balances bilkul nahi badalte.
+            if (
+                tx.account === "Other" &&
+                (Number(tx.silverGrams) > 0 || tx.paymentMethod === "Silver")
+            ) {
+                continue;
+            }
+
+            // Founder-paid expense: outlet cash/bank untouched, founder payable.
+            if (tx.account === "Founder" || tx.paymentSource === "founder") {
                 continue;
             }
 
@@ -563,103 +556,58 @@ export async function GET(request) {
         // STAGE 1: MONTHLY OPERATING PROFIT
         // ====================================================
 
-        const salesRevenuePaise = sales.reduce(
-            (total, sale) =>
-                total + moneyToPaise(sale.netAmount),
-            0
-        );
-
-        let replacementCostPaise = 0;
-        let itemsWithMissingReplacementCost = 0;
-        let totalSaleItems = 0;
-
+        // Ek hi profit definition (lib/profit.js): GST ke bina sales
+        // - replacement cost - exchange reversal = gross profit.
+        // Other income reports jaisa hi profit me judta hai
+        // (profitTreatment "income" wali entries).
+        const otherIncomePaise = transactions
+            .filter((tx) => !tx.isVoided && tx.profitTreatment === "income")
+            .reduce((total, tx) => total + getAmountPaise(tx), 0);
+        const monthProfit = profitSummary(sales, {
+            expenses: paiseToRupees(
+                transactions
+                    .filter((tx) => !tx.isVoided && tx.direction === "out" && tx.profitTreatment === "expense")
+                    .reduce((total, tx) => total + getAmountPaise(tx), 0)
+            ),
+            otherIncome: paiseToRupees(otherIncomePaise),
+        });
+        const salesRevenuePaise = moneyToPaise(monthProfit.salesExGst);
+        const replacementCostPaise = monthProfit.replacementCost === null ? 0 : moneyToPaise(monthProfit.replacementCost);
+        const itemsWithMissingReplacementCost = monthProfit.missingCostItems;
+        const totalSaleItems = sales.reduce((n, sale) => n + (sale.items || []).length, 0);
         const productProfitBreakdown = [];
-
         for (const sale of sales) {
             for (const item of sale.items || []) {
-                totalSaleItems += 1;
-
-                const cost = item.replacementCostAtSale;
-
-                if (
-                    cost === null ||
-                    cost === undefined ||
-                    !Number.isFinite(Number(cost)) ||
-                    Number(cost) < 0
-                ) {
-                    itemsWithMissingReplacementCost += 1;
-                    continue;
-                }
-
-                replacementCostPaise += moneyToPaise(cost);
-
+                const cost = item.replacementCostAtSale ?? item.costAtSale;
+                if (cost == null || !Number.isFinite(Number(cost))) continue;
                 const weight = Number(item.weight || 0);
                 const saleRate = Number(sale.silverRateAtSale || 0);
                 const batchId = String(item.batchId || "");
-
-                const labourPerGram =
-                    /^\d{14}$/.test(batchId)
-                        ? Number(batchId.slice(11, 14))
-                        : null;
-
-                const packagingCost = 50;
-
+                const labourPerGram = /^\d{14}$/.test(batchId) ? Number(batchId.slice(11, 14)) : null;
                 productProfitBreakdown.push({
                     billNumber: sale.billNumber,
-                    productName:
-                        item.productName || item.name || "Unknown product",
+                    productName: item.productName || item.name || "Unknown product",
                     weight,
                     silverRateAtSale: saleRate,
                     labourPerGram,
                     silverCost: Number((weight * saleRate).toFixed(2)),
-                    labourCost:
-                        labourPerGram === null
-                            ? null
-                            : Number(
-                                (weight * labourPerGram).toFixed(2)
-                            ),
-                    packagingCost,
+                    labourCost: labourPerGram === null ? null : Number((weight * labourPerGram).toFixed(2)),
+                    packagingCost: 50,
                     replacementCost: Number(cost),
                     sellingPrice: Number(item.finalPrice || 0),
-                    operatingMargin: Number(
-                        (
-                            Number(item.finalPrice || 0) -
-                            Number(cost)
-                        ).toFixed(2)
-                    ),
+                    sellingPriceExGst: Number((Number(item.finalPrice || 0) / (1 + (Number(sale.taxSnapshot?.rate) || 3) / 100)).toFixed(2)),
+                    operatingMargin: itemProfitExGst(item, Number(sale.taxSnapshot?.rate) || 3),
                 });
             }
         }
-
-        const operatingExpensesPaise = transactions
-            .filter(
-                (tx) =>
-                    !tx.isVoided &&
-                    tx.direction === "out" &&
-                    tx.profitTreatment === "expense"
-            )
-            .reduce(
-                (total, tx) => total + getAmountPaise(tx),
-                0
-            );
-
-        const replacementCostComplete =
-            itemsWithMissingReplacementCost === 0;
-
-        const paymentDataComplete =
-            salesWithPaymentIssues.length === 0;
-
-        const profitDataComplete =
-            replacementCostComplete && paymentDataComplete;
-
-        const operatingMarginPaise = replacementCostComplete
-            ? salesRevenuePaise - replacementCostPaise
+        const operatingExpensesPaise = moneyToPaise(monthProfit.expenses);
+        const replacementCostComplete = monthProfit.complete;
+        const paymentDataComplete = !salesWithPaymentIssues.some((i) => !i.informational);
+        const profitDataComplete = replacementCostComplete && paymentDataComplete;
+        const operatingMarginPaise = monthProfit.grossProfit === null ? null : moneyToPaise(monthProfit.grossProfit);
+        const operatingProfitPaise = profitDataComplete && operatingMarginPaise !== null
+            ? operatingMarginPaise + otherIncomePaise - operatingExpensesPaise
             : null;
-
-        const operatingProfitPaise =
-            profitDataComplete
-                ? operatingMarginPaise - operatingExpensesPaise
-                : null;
 
         // ====================================================
         // STAGE 2: CONFIRMED SILVER ADJUSTMENT
@@ -858,6 +806,12 @@ export async function GET(request) {
                 : "incomplete_data",
 
             salesRevenue: paiseToRupees(salesRevenuePaise),
+            billedInclGst: monthProfit.billedInclGst,
+            gstPayable: monthProfit.gstPayable,
+            salesExGst: monthProfit.salesExGst,
+            exchangeProfitReversal: monthProfit.exchangeProfitReversal,
+            acquisitionCost: monthProfit.acquisitionCost,
+            formula: PROFIT_FORMULA,
 
             replacementCost: replacementCostComplete
                 ? paiseToRupees(replacementCostPaise)
@@ -871,6 +825,8 @@ export async function GET(request) {
             operatingExpenses: paiseToRupees(
                 operatingExpensesPaise
             ),
+
+            otherIncome: paiseToRupees(otherIncomePaise),
 
             operatingProfit:
                 operatingProfitPaise === null
@@ -927,7 +883,79 @@ export async function GET(request) {
             },
 
             note:
-                "Confirmed silver adjustments are counted in the month of matching. Provisional adjustment estimates this month's unmatched sold grams using the current silver rate. Provisional figures are estimates, not confirmed profit.",
+                PROFIT_FORMULA + " Silver adjustment is recorded in the matching month. Provisional adjustment is an estimate, not confirmed profit.",
+        };
+
+        // Reconciliation: acquisition-cost inventory vs replacement-cost profit.
+        // Replacement cost (sale-day rate + labour + ₹50 packaging) is NOT
+        // acquisition COGS, so Purchases - ReplacementCost != Closing Inventory.
+        // Closing inventory is valued at actual acquisition cost of in-stock
+        // pieces; acquisition COGS is actual cost of sold pieces. Silver
+        // adjustment is added once to operating margin (never to inventory).
+        const monthPurchases = await OutletPurchase.find({ isVoided: { $ne: true }, status: "received", purchaseDate: dateFilter }).select("totalCostPaise outstandingPaise supplierName").lean();
+        const purchasesPaise = monthPurchases.reduce((t,x)=>t+Number(x.totalCostPaise||0),0);
+        let acquisitionCogsPaise = 0; let acquisitionMissing = 0;
+        for (const sale of sales) for (const item of sale.items || []) {
+            const acq = item.actualAcquisitionCost ?? item.calculatedSourceCost;
+            if (acq == null || !Number.isFinite(Number(acq))) { acquisitionMissing += 1; continue; }
+            acquisitionCogsPaise += moneyToPaise(acq);
+        }
+        const allProductsForInventory = await Product.find({}).select("pieces").lean();
+        let closingInventoryPaise = 0; let inventoryMissing = 0;
+        for (const product of allProductsForInventory) for (const piece of product.pieces || []) {
+            if (piece.status !== "inStock") continue;
+            const acq = piece.actualAcquisitionCost ?? piece.calculatedSourceCost;
+            if (acq == null || !Number.isFinite(Number(acq))) { inventoryMissing += 1; continue; }
+            closingInventoryPaise += moneyToPaise(acq);
+        }
+        const founderCapitalSplit = ["Mayank","Krishna"].map(person=>({ person, amount: paiseToRupees(transactions.filter(tx=>tx.type==="capital_contribution" && tx.person===person).reduce((t,tx)=>t+getAmountPaise(tx),0)) }));
+        const founderCapitalPaise = founderCapitalSplit.reduce((t,x)=>t+moneyToPaise(x.amount),0);
+        // Founder payable lifetime hai (sirf is mahine ka nahi): mahine ke
+        // ant tak ke saare loan + jeb se diye kharche − withdrawals/
+        // repayments. Negative matlab founder ne zyada nikaal liya hai.
+        const lifetimeFounderTxs = await OutletTransaction.find({
+            isVoided: { $ne: true },
+            person: { $in: ["Mayank", "Krishna"] },
+            type: { $in: ["founder_loan", "founder_withdrawal", "expense"] },
+            transactionDate: { $gte: CUTOVER_DATE, $lt: effectiveEnd },
+        }).select("person type amount amountPaise paymentSource account").lean();
+        const founderPayableSplit = ["Mayank", "Krishna"].map((person) => {
+            const mine = lifetimeFounderTxs.filter((tx) => tx.person === person);
+            const loansPaise = mine.filter((tx) => tx.type === "founder_loan").reduce((t, tx) => t + getAmountPaise(tx), 0);
+            const pocketPaise = mine.filter((tx) => tx.type === "expense" && (tx.paymentSource === "founder" || tx.account === "Founder")).reduce((t, tx) => t + getAmountPaise(tx), 0);
+            const withdrawalsPaise = mine.filter((tx) => tx.type === "founder_withdrawal").reduce((t, tx) => t + getAmountPaise(tx), 0);
+            const openingPayablePaise = moneyToPaise(
+                (openingSnapshot?.founders || []).find((f) => f.founder === person)?.loanOutstanding || 0
+            );
+            return {
+                person,
+                openingPayable: paiseToRupees(openingPayablePaise),
+                amount: paiseToRupees(openingPayablePaise + loansPaise + pocketPaise - withdrawalsPaise),
+                loans: paiseToRupees(loansPaise),
+                pocketExpenses: paiseToRupees(pocketPaise),
+                withdrawals: paiseToRupees(withdrawalsPaise),
+            };
+        });
+        const founderPayablePaise = founderPayableSplit.reduce((t,x)=>t+moneyToPaise(x.amount),0);
+        const reconciliation = {
+            purchases: paiseToRupees(purchasesPaise),
+            acquisitionCogs: paiseToRupees(acquisitionCogsPaise),
+            acquisitionCostMissingItems: acquisitionMissing,
+            closingInventoryAtAcquisitionCost: paiseToRupees(closingInventoryPaise),
+            inventoryCostMissingPieces: inventoryMissing,
+            replacementCost: profit.replacementCost,
+            founderCapitalSplit,
+            founderCapital: paiseToRupees(founderCapitalPaise),
+            founderPayableSplit,
+            founderPayable: paiseToRupees(founderPayablePaise),
+            openingLiabilities: {
+                supplierSilverGrams: openingSnapshot?.supplierSilverGrams || 0,
+                supplierLabour: paiseToRupees(openingSnapshot?.supplierLabourPaise || 0),
+                customerDues: paiseToRupees(openingSnapshot?.customerDuesPaise || 0),
+                gstPayable: paiseToRupees(openingSnapshot?.gstPayablePaise || 0),
+            },
+            assetsCashBankInventory: paiseToRupees(closing.cashPaise + closing.bankPaise + closingInventoryPaise),
+            note: "Closing inventory = in-stock pieces at actual acquisition cost. Replacement cost uses sale-day silver rate + labour + packaging, so Purchases - Replacement Cost will not equal Closing Inventory; use Acquisition COGS for inventory movement. Silver adjustment is counted once in confirmed profit and is not deducted from inventory/assets again. Assets - Founder Capital also includes supplier due, opening balances, withdrawals/loans and packaging, so it is not by itself net profit.",
         };
 
         // ====================================================
@@ -982,6 +1010,7 @@ export async function GET(request) {
                 silverLedgerEntries: silverEntries.length,
 
                 salesCollected: paiseToRupees(salesCollectedPaise),
+                expenses: paiseToRupees(operatingExpensesPaise),
 
                 unallocatedTransactionAmount: paiseToRupees(
                     unallocatedTransactionPaise
@@ -996,12 +1025,34 @@ export async function GET(request) {
             },
 
             profit,
+            reconciliation,
+
+            // One-page month record extras: supplier due + live stock.
+            supplierDue: supplierPayableSummary({
+                opening: openingSnapshot,
+                purchases: await OutletPurchase.find({
+                    isVoided: { $ne: true },
+                    status: "received",
+                    purchaseDate: { $gte: CUTOVER_DATE },
+                }).select("outstandingPaise supplierName silverCostPaise labourCostPaise totalCostPaise totalWeightGrams").lean(),
+            }),
+
+            stockNow: await (async () => {
+                const products = await Product.find({}).select("pieces").lean();
+                let pieces = 0; let grams = 0;
+                for (const product of products) for (const piece of product.pieces || []) {
+                    if (piece.status === "inStock") { pieces += 1; grams += Number(piece.weight || 0); }
+                }
+                return { pieces, grams: roundGrams(grams) };
+            })(),
 
             warning:
-                openingSource === "system_zero_baseline"
-                    ? TESTING_MODE
-                        ? "TESTING MODE: October uses a system-generated zero opening baseline from October 27. These test balances must not be used as actual live opening balances."
-                        : "Cash and bank use a system-generated zero opening baseline. Physical opening silver must be verified before formal closing."
+                openingSource === "previous_month_not_closed"
+                    ? "Previous month is not closed yet, so opening is shown as zero. This month's sales, collection, expenses, profit, stock and supplier due below are live. Close the previous month to lock opening balances."
+                    : openingSource === "opening_not_entered"
+                    ? `${CUTOVER_DATE_TEXT} opening balances are not entered yet. Enter and verify them in Opening Balances before relying on cash, bank and payables.`
+                    : openingSource === "verified_opening_balance" && !openingVerification.verified
+                    ? "Opening balances are saved as a draft and are not verified yet."
                     : "Preview only. No closing balance or ledger entry has been saved.",
         });
     } catch (error) {
@@ -1218,8 +1269,12 @@ export async function POST(request) {
                     preview.movement?.unallocatedTransactionAmount || 0
                 );
 
+            // Customer due sirf jaankari hai (informational) — usse month
+            // close nahi rukta. Sirf asli payment-allocation galti rokti hai.
             const salesWithPaymentIssues =
-                preview.movement?.salesWithPaymentIssues || [];
+                (preview.movement?.salesWithPaymentIssues || []).filter(
+                    (issue) => !issue.informational
+                );
 
             if (
                 unallocatedTransactionAmount !== 0 ||
@@ -1358,6 +1413,9 @@ export async function POST(request) {
 
                     operatingExpensesPaise:
                         nullableMoneyToPaise(profit.operatingExpenses),
+
+                    otherIncomePaise:
+                        nullableMoneyToPaise(profit.otherIncome),
 
                     setupCostsPaise: 0,
 

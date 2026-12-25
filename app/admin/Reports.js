@@ -256,7 +256,7 @@ export default function Reports() {
   const [preset, setPreset] = useState("today");
 
   const [report, setReport] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const [activeTab, setActiveTab] = useState("bills");
@@ -508,18 +508,26 @@ export default function Reports() {
           {/* MAIN PROFIT METRICS */}
           <div style={styles.grid}>
             <Metric
-              title="REAL PROFIT"
+              title="NET PROFIT (EXCL. GST, AFTER EXPENSES)"
               value={currency(summary.realProfit)}
-              note="Operating margin + confirmed silver adjustment − expenses"
+              note={
+                summary.realProfit == null
+                  ? "Profit data is incomplete — cost snapshots are missing for some items, so net profit is not shown"
+                  : "Gross profit + other income + silver adjustment − expenses"
+              }
               valueColor={
-                summary.realProfit < 0 ? "#dc2626" : "#15803d"
+                summary.realProfit == null
+                  ? "#b45309"
+                  : summary.realProfit < 0
+                    ? "#dc2626"
+                    : "#15803d"
               }
             />
 
             <Metric
-              title="Operating margin"
+              title="Gross profit (before expenses and silver adjustment)"
               value={currency(summary.operatingMargin)}
-              note="Sale-time profit snapshots"
+              note="Sales excl. GST − replacement cost − exchange reversal"
             />
 
             <Metric
@@ -540,9 +548,22 @@ export default function Reports() {
             />
 
             <Metric
-              title="Net sales"
+              title="Other income"
+              value={currency(summary.otherIncome)}
+              note="Included in profit"
+              valueColor="#15803d"
+            />
+
+            <Metric
+              title="Sales billed (incl. GST)"
               value={currency(summary.netSales)}
               note={`${number(summary.bills)} completed bills`}
+            />
+
+            <Metric
+              title="GST payable"
+              value={currency(summary.gstPayable)}
+              note="Excluded from profit"
             />
 
             <Metric
@@ -641,6 +662,19 @@ export default function Reports() {
                   gap: 12,
                 }}
               >
+                <span>Other income</span>
+                <strong>
+                  + {currency(summary.otherIncome)}
+                </strong>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
                 <span>Operating expenses</span>
                 <strong>
                   − {currency(summary.expenses)}
@@ -662,12 +696,16 @@ export default function Reports() {
                 <strong
                   style={{
                     color:
-                      summary.realProfit < 0
-                        ? "#dc2626"
-                        : "#15803d",
+                      summary.realProfit == null
+                        ? "#b45309"
+                        : summary.realProfit < 0
+                          ? "#dc2626"
+                          : "#15803d",
                   }}
                 >
-                  {currency(summary.realProfit)}
+                  {summary.realProfit == null
+                    ? "— (data incomplete)"
+                    : currency(summary.realProfit)}
                 </strong>
               </div>
             </div>

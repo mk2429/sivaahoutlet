@@ -52,6 +52,7 @@ const ProfitSchema = new mongoose.Schema(
     confirmedSilverAdjustmentPaise: { type: Number, default: 0 },
     provisionalSilverAdjustmentPaise: { type: Number, default: 0 },
     operatingExpensesPaise: { type: Number, default: 0 },
+    otherIncomePaise: { type: Number, default: 0 },
     setupCostsPaise: { type: Number, default: 0 },
     confirmedRealProfitPaise: { type: Number, default: 0 },
     estimatedRealProfitPaise: { type: Number, default: 0 },

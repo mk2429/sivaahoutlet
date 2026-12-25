@@ -11,6 +11,7 @@ import OutletTransaction from "@/app/models/OutletTransaction";
 
 import { verifyAdminToken } from "@/lib/admin-auth";
 import { decodeBatchId } from "@/lib/pricing";
+import { monthLockError } from "@/lib/month-lock";
 
 const ERP_URL = "https://sivaaherp.vercel.app/api/products/all";
 
@@ -19,6 +20,7 @@ const PAYMENT_METHODS = [
   "UPI",
   "Bank Transfer",
   "Card",
+  "Silver",
   "Other",
 ];
 
@@ -68,7 +70,9 @@ function getRate(value, fallback, label, batchId) {
 }
 
 function getAccount(method) {
-  return method === "Cash" ? "Cash" : "Bank";
+  if (method === "Cash") return "Cash";
+  if (method === "Silver" || method === "Other") return "Other";
+  return "Bank";
 }
 
 function validDate(value, fallback) {
@@ -242,6 +246,10 @@ export async function POST(request) {
       receivedAt
     );
 
+    // Month-lock: band mahine ki purchase date se stock nahi chadhega.
+    const lockError = await monthLockError(purchaseDate);
+    if (lockError) return errorResponse(lockError, 409);
+
     const preparedGroups = [];
 
     for (const group of inputProducts) {
@@ -375,23 +383,47 @@ export async function POST(request) {
     const totalExtraPaise =
       gstPaise + transportPaise + otherChargesPaise;
 
-    let allocatedSoFar = 0;
+    // Largest-remainder allocation: pehle har piece ko uske hisse ka
+    // floor do, bache hue paise sabse bade fractional hisse walon ko
+    // ek-ek karke do. Kul jod hamesha totalExtraPaise ke barabar aur
+    // kisi piece ka hissa kabhi negative nahi hota (purane tareeke me
+    // aakhri piece ko bacha hua milta tha, jo rounding se negative
+    // ho sakta tha).
+    const exactShares = allPieces.map((piece) =>
+      totalWeight > 0
+        ? (totalExtraPaise * piece.weight) / totalWeight
+        : 0
+    );
+    const allocatedShares = exactShares.map((share) =>
+      Math.max(0, Math.floor(share))
+    );
+    let remainderPaise =
+      totalExtraPaise -
+      allocatedShares.reduce((sum, share) => sum + share, 0);
+    const byLargestRemainder = allPieces
+      .map((piece, index) => ({
+        index,
+        fraction: exactShares[index] - allocatedShares[index],
+        weight: piece.weight,
+      }))
+      .sort(
+        (a, b) =>
+          b.fraction - a.fraction ||
+          b.weight - a.weight ||
+          a.index - b.index
+      );
+    for (const entry of byLargestRemainder) {
+      if (remainderPaise <= 0) break;
+      allocatedShares[entry.index] += 1;
+      remainderPaise -= 1;
+    }
 
     allPieces.forEach((piece, index) => {
-      const allocatedExtraCostPaise =
-        index === allPieces.length - 1
-          ? totalExtraPaise - allocatedSoFar
-          : Math.round(
-              (totalExtraPaise * piece.weight) / totalWeight
-            );
-
-      allocatedSoFar += allocatedExtraCostPaise;
-
-      piece.allocatedExtraCostPaise = allocatedExtraCostPaise;
+      piece.allocatedExtraCostPaise = allocatedShares[index];
       piece.acquisitionCostPaise =
         piece.silverCostPaise +
         piece.labourCostPaise +
-        allocatedExtraCostPaise;
+        piece.allocatedExtraCostPaise;
     });
 
     const totalCostPaise =
@@ -410,14 +442,22 @@ export async function POST(request) {
           throw new Error(`Invalid payment method: ${method}`);
         }
 
-        const amountPaise = moneyToPaise(
-          payment.amount,
-          "Payment amount"
-        );
-
+        const source = payment.source === "founder" ? "founder" : "outlet";
+        const silverGrams = Number(payment.silverGrams || 0);
+        const silverRatePerGram = Number(payment.silverRatePerGram || 0);
+        let amountPaise = moneyToPaise(payment.amount, "Payment amount");
+        if (method === "Silver") {
+          if (!(silverGrams > 0) || !(silverRatePerGram > 0)) {
+            throw new Error("Silver payment needs grams and rate per gram.");
+          }
+          amountPaise = Math.round(silverGrams * silverRatePerGram * 100);
+        }
         return {
           method,
           account: getAccount(method),
+          source,
+          silverGrams: method === "Silver" ? silverGrams : 0,
+          silverRatePerGram: method === "Silver" ? silverRatePerGram : 0,
           amountPaise,
         };
       })
@@ -633,6 +673,9 @@ export async function POST(request) {
             payments: payments.map((payment) => ({
               method: payment.method,
               account: payment.account,
+              source: payment.source,
+              silverGrams: payment.silverGrams,
+              silverRatePerGram: payment.silverRatePerGram,
               amountPaise: payment.amountPaise,
             })),
             amountPaidPaise,
@@ -653,37 +696,93 @@ export async function POST(request) {
       }
 
       if (payments.length > 0) {
-        const transactions = payments.map((payment, index) => ({
-          transactionDate: purchaseDate,
-          type: "inventory_purchase",
-          amount: paiseToRupees(payment.amountPaise),
-          amountPaise: payment.amountPaise,
-          idempotencyKey: `${purchaseNumber}-${index + 1}`,
-          purchaseId: createdPurchase._id,
-          category: "Stock Purchase",
-          description: `Stock purchase ${purchaseNumber} - ${purchaseProducts.length} products`,
-          person: "Supplier",
-          paymentMethod: payment.method,
-          account: payment.account,
-          direction: "out",
-          profitTreatment: "inventory",
-          reference: invoiceNumber || purchaseNumber,
-          createdBy: "admin",
-        }));
+        // Outlet-paid: one money-out entry. Founder-paid: half-half capital
+        // contribution from Mayank and Krishna (in) + purchase payment (out)
+        // on the same account, so outlet cash/bank net effect is zero and
+        // each founder ledger shows his half. Silver in-kind uses the
+        // "Other" account and never touches cash/bank balances.
+        const transactions = [];
+        const paymentTransactionIndex = [];
+        payments.forEach((payment, index) => {
+          const base = {
+            transactionDate: purchaseDate,
+            purchaseId: createdPurchase._id,
+            paymentMethod: payment.method === "Silver" ? "Other" : payment.method,
+            account: payment.account,
+            paymentSource: payment.source,
+            silverGrams: payment.silverGrams,
+            silverRatePerGram: payment.silverRatePerGram,
+            reference: invoiceNumber || purchaseNumber,
+            createdBy: "admin",
+          };
+          if (payment.source === "founder") {
+            const mayankPaise = Math.floor(payment.amountPaise / 2);
+            const krishnaPaise = payment.amountPaise - mayankPaise;
+            // Silver in-kind: har founder ke hisse ke gram hi uski
+            // capital entry par likho. Pehle dono halves aur purchase
+            // entry — teeno par poore gram chadh jate the (triple
+            // record). Ab capital-in kul = poore gram, purchase-out =
+            // poore gram, paiso ki tarah.
+            const mayankGrams =
+              payment.amountPaise > 0
+                ? Math.round(
+                    ((payment.silverGrams * mayankPaise) /
+                      payment.amountPaise) *
+                      1000000
+                  ) / 1000000
+                : 0;
+            const krishnaGrams =
+              Math.round((payment.silverGrams - mayankGrams) * 1000000) /
+              1000000;
+            [
+              ["Mayank", mayankPaise, mayankGrams],
+              ["Krishna", krishnaPaise, krishnaGrams],
+            ].forEach(([person, paise, grams]) => {
+              if (paise <= 0) return;
+              transactions.push({
+                ...base,
+                silverGrams: grams,
+                type: "capital_contribution",
+                amount: paiseToRupees(paise),
+                amountPaise: paise,
+                idempotencyKey: `${purchaseNumber}-${index + 1}-founder-${person}`,
+                category: "Founder Stock Payment",
+                description: `${person} half share for stock purchase ${purchaseNumber}`,
+                person,
+                direction: "in",
+                profitTreatment: "capital",
+              });
+            });
+          }
+          paymentTransactionIndex.push(transactions.length);
+          transactions.push({
+            ...base,
+            type: "inventory_purchase",
+            amount: paiseToRupees(payment.amountPaise),
+            amountPaise: payment.amountPaise,
+            idempotencyKey: `${purchaseNumber}-${index + 1}`,
+            category: "Stock Purchase",
+            description: `Stock purchase ${purchaseNumber} - ${purchaseProducts.length} products (${payment.source === "founder" ? "founder paid" : "outlet paid"})`,
+            person: "Supplier",
+            direction: "out",
+            profitTreatment: "inventory",
+          });
+        });
 
         const createdTransactions = await OutletTransaction.insertMany(
           transactions,
           { session }
         );
 
-        if (createdTransactions.length !== payments.length) {
+        if (createdTransactions.length !== transactions.length) {
           throw new Error(
             "Purchase payment transactions could not be linked."
           );
         }
 
-        createdTransactions.forEach((transaction, index) => {
-          createdPurchase.payments[index].transactionId = transaction._id;
+        paymentTransactionIndex.forEach((txIndex, index) => {
+          createdPurchase.payments[index].transactionId =
+            createdTransactions[txIndex]._id;
         });
 
         await createdPurchase.save({ session });

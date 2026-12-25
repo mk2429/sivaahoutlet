@@ -13,6 +13,14 @@ const money = (value) =>
     minimumFractionDigits: 0,
   }).format(Math.round(Number(value) || 0));
 
+const moneyExact = (value) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+    minimumFractionDigits: 2,
+  }).format(Number(value) || 0);
+
 const dateText = (value) =>
   value
     ? new Date(value).toLocaleString("en-IN", {
@@ -206,6 +214,17 @@ function InvoiceContent() {
   }
 
   const tax = sale.taxSnapshot || {};
+  const invoiceTotalExact = Math.round(Number(sale.netAmount) || 0);
+  const taxableValueExact =
+    Number(tax.taxableValue) > 0
+      ? Number(tax.taxableValue)
+      : invoiceTotalExact / (1 + (Number(tax.rate) || 3) / 100);
+  const totalTaxExact = Math.max(0, invoiceTotalExact - taxableValueExact);
+  const cgstExact =
+    Number(tax.igst || 0) > 0 ? 0 : Math.round((totalTaxExact / 2) * 100) / 100;
+  const sgstExact =
+    Number(tax.igst || 0) > 0 ? 0 : totalTaxExact - cgstExact;
+  const igstExact = Number(tax.igst || 0) > 0 ? totalTaxExact : 0;
   const items = sale.items || [];
   const replacedItems = sale.replacedItems || [];
   const replacementCredit = Math.round(Number(sale.replacementCredit) || 0);
@@ -251,6 +270,14 @@ function InvoiceContent() {
       </div>
 
       <article className="inv-paper" ref={invoiceRef}>
+        {sale.status === "cancelled" && (
+          <div style={{ border: "3px solid #b91c1c", color: "#b91c1c", fontWeight: 800, fontSize: 28, textAlign: "center", padding: 10, marginBottom: 16, letterSpacing: 2 }}>
+            CANCELLED
+            <div style={{ fontSize: 13, fontWeight: 600, letterSpacing: 0 }}>
+              {sale.cancellationReason || ""} · Refund ₹{Math.round(Number(sale.refundAmount) || 0)}
+            </div>
+          </div>
+        )}
         <header className="inv-header">
           <div className="inv-brand">
             <img
@@ -480,23 +507,23 @@ function InvoiceContent() {
 
             <div>
               <span>Taxable value</span>
-              <b>{money(tax.taxableValue)}</b>
+              <b>{moneyExact(taxableValueExact)}</b>
             </div>
 
             <div>
               <span>CGST</span>
-              <b>{money(tax.cgst)}</b>
+              <b>{moneyExact(cgstExact)}</b>
             </div>
 
             <div>
               <span>SGST</span>
-              <b>{money(tax.sgst)}</b>
+              <b>{moneyExact(sgstExact)}</b>
             </div>
 
-            {Number(tax.igst || 0) > 0 && (
+            {igstExact > 0 && (
               <div>
                 <span>IGST</span>
-                <b>{money(tax.igst)}</b>
+                <b>{moneyExact(igstExact)}</b>
               </div>
             )}
 
@@ -547,7 +574,97 @@ function InvoiceContent() {
           </section>
         </div>
 
+        {sale.exchangeDetails?.entryNumber && (
+          <section
+            style={{
+              marginTop: "14px",
+              padding: "10px 12px",
+              border: "1px solid #e5e7eb",
+              borderRadius: "8px",
+              background: "#fafafa",
+              fontSize: "12px",
+              lineHeight: 1.7,
+            }}
+          >
+            <b>EXCHANGE DETAILS ({sale.exchangeDetails.entryNumber})</b>
+            <div>
+              Old item: {sale.exchangeDetails.oldItemName} · bill weight{" "}
+              {Number(
+                sale.exchangeDetails.billWeight ||
+                  sale.exchangeDetails.oldWeight ||
+                  0
+              ).toFixed(3)}
+              g
+              {Number(sale.exchangeDetails.weightDifference || 0) > 0.001
+                ? ` · weighed ${Number(sale.exchangeDetails.actualReturnedWeight || sale.exchangeDetails.oldWeight || 0).toFixed(3)}g (less ${Number(sale.exchangeDetails.weightDifference).toFixed(3)}g${sale.exchangeDetails.weightDifferenceReason ? ` — ${sale.exchangeDetails.weightDifferenceReason}` : ""})`
+                : ""}
+              {Number(sale.exchangeDetails.nonSilverWeight || 0) > 0
+                ? ` − non-silver ${Number(sale.exchangeDetails.nonSilverWeight).toFixed(3)}g`
+                : ""}{" "}
+              · 925 silver → Credit{" "}
+              {Number(sale.exchangeDetails.creditGrams || 0).toFixed(3)}g pure silver
+              {Number(sale.exchangeDetails.walletGramsUsed || 0) > 0
+                ? ` + wallet ${Number(sale.exchangeDetails.walletGramsUsed).toFixed(3)}g`
+                : ""}
+            </div>
+            {sale.exchangeDetails.mode === "lifetime_exchange" && (
+              <div>
+                Subtotal: {money(sale.exchangeDetails.subtotal || sale.grossAmount || sale.netAmount)}
+                {Number(sale.exchangeDetails.discountAmount || 0) > 0
+                  ? ` · Discount: − ${money(sale.exchangeDetails.discountAmount)}`
+                  : ""}{" "}
+                · Less: Old silver value:{" "}
+                {Number(sale.exchangeDetails.creditGrams || 0).toFixed(3)}g × ₹
+                {sale.exchangeDetails.silverRate} = −{" "}
+                {money(sale.exchangeDetails.creditValue)}
+                {Number(sale.exchangeDetails.walletCreditValue || 0) > 0
+                  ? ` · Less: Wallet credit: − ${money(sale.exchangeDetails.walletCreditValue)}`
+                  : ""}
+                {Number(sale.exchangeDetails.walletRupeesUsed || 0) > 0
+                  ? ` · Wallet redeemed: − ${money(sale.exchangeDetails.walletRupeesUsed)}`
+                  : ""}{" "}
+                · Customer payable:{" "}
+                {money(
+                  Math.max(
+                    0,
+                    Number(sale.exchangeDetails.newItemPrice || sale.netAmount) -
+                      Number(sale.exchangeDetails.creditValue || 0) -
+                      Number(sale.exchangeDetails.walletCreditValue || 0) -
+                      Number(sale.exchangeDetails.walletRupeesUsed || 0)
+                  )
+                )}
+              </div>
+            )}
+            {Number(sale.exchangeDetails.surplusRupees || 0) > 0 && (
+              <div>
+                Surplus {money(sale.exchangeDetails.surplusRupees)} has been
+                carried forward to the wallet (not payable in cash).
+              </div>
+            )}
+            {Number(sale.exchangeDetails.walletGramsCredited || 0) > 0 && (
+              <div>
+                Surplus credit{" "}
+                {Number(sale.exchangeDetails.walletGramsCredited).toFixed(3)}g
+                has been carried forward to the wallet (not payable in cash).
+              </div>
+            )}
+          </section>
+        )}
+
         <footer className="inv-footer">
+          <p style={{ fontWeight: 700 }}>
+            7 Days Exchange, Terms &amp; Conditions Apply
+          </p>
+          <p>6 Month Plating Warranty · Lifetime Replating ₹199/piece</p>
+          <p style={{ fontSize: "11px", lineHeight: 1.6 }}>
+            Unworn items may be exchanged within 7 days with the original
+            invoice. Thereafter, the pure-silver value of the old item at
+            today&apos;s rate is deducted from the new item price (92.5% for
+            925 silver — 9.25g pure silver for 10g). Exchange credit is not
+            payable in cash or transferable; any surplus will be carried
+            forward. Exchanges are final. Full policy:
+            sivaah.in/offline-policies
+          </p>
           <p>Electronically generated invoice</p>
           <b>Thank you for choosing Sivaah.</b>
         </footer>

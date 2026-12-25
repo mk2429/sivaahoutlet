@@ -7,6 +7,7 @@ import Product from "@/app/models/Product";
 import JewelleryLedger from "@/app/models/JewelleryLedger";
 import { verifyAdminToken } from "@/lib/admin-auth";
 import { decodeBatchId, calculatePiecePricing } from "@/lib/pricing";
+import { monthLockError } from "@/lib/month-lock";
 
 async function authorized() {
   try {
@@ -252,6 +253,7 @@ export async function POST(request) {
       return error("A reason is required for opening stock or adjustments");
     }
 
+
     if (
       actualAcquisitionCost !== null &&
       actualAcquisitionCost !== "" &&
@@ -274,6 +276,10 @@ export async function POST(request) {
         });
       }
     }
+
+// Month-lock: band mahine ki entryDate se opening/adjustment nahi hoga.
+    const lockError = await monthLockError(new Date(entryDate));
+    if (lockError) return error(lockError, 409);
 
     session = await mongoose.startSession();
 

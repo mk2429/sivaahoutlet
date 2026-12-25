@@ -4,9 +4,15 @@ import { cookies } from "next/headers";
 import connectDB from "../../../../lib/db";
 import { verifyAdminToken } from "../../../../lib/admin-auth";
 import OutletTransaction from "../../../models/OutletTransaction";
+import OutletOpeningBalance from "../../../models/OutletOpeningBalance";
+import OutletPurchase from "../../../models/OutletPurchase";
+import { CUTOVER_DATE, CUTOVER_DATE_TEXT, supplierPayableSummary } from "../../../../lib/books";
 import Sale from "../../../models/Sale";
+import { monthLockError } from "../../../../lib/month-lock";
+import { profitSummary } from "../../../../lib/profit";
+import { paymentLines, paymentsInPeriod, collectionTotals as datedCollectionTotals } from "../../../../lib/payments";
 
-const BOOKS_START_DATE = new Date("2026-10-27T00:00:00.000+05:30");
+const BOOKS_START_DATE = CUTOVER_DATE;
 
 const TYPES = {
   expense: { direction: "out", treatment: "expense" },
@@ -23,6 +29,7 @@ const TYPES = {
 };
 
 const ACCOUNTS = ["Cash", "Bank"];
+const FOUNDERS = ["Mayank", "Krishna"];
 
 const METHODS = [
   "Cash",
@@ -182,6 +189,9 @@ function calculateManualAccountBalances(transactions) {
   };
 
   for (const transaction of transactions) {
+    // Due collection ka cash bill ki paymentHistory se ginata hai;
+    // sale_collection ledger entry sirf audit hai, do baar mat gino.
+    if (transaction.type === "sale_collection") continue;
     const amount = num(transaction.amount);
     const account = transaction.account;
 
@@ -281,16 +291,38 @@ export async function GET(request) {
         },
       }).lean(),
 
+      // Cash ke liye cancelled bills bhi: unki collection aayi thi,
+      // refund ledger entry se wapas jayegi — net zero, audit saaf.
+      // November bill ki December due-collection bhi cash me aayegi;
+      // paymentsInPeriod date se filter karta hai, Nov collection nahi.
       Sale.find({
-        status: "completed",
-        createdAt: {
-          $gte: BOOKS_START_DATE,
-        },
+        $or: [
+          { createdAt: { $gte: BOOKS_START_DATE } },
+          { "paymentHistory.date": { $gte: BOOKS_START_DATE } },
+        ],
       }).lean(),
     ]);
 
-    const periodCollections = collectionTotals(periodSales);
-    const lifetimeCollections = collectionTotals(allSales);
+    const [openingSnapshot, supplierPurchases] = await Promise.all([
+      OutletOpeningBalance.findOne({ effectiveDate: CUTOVER_DATE }).lean(),
+      OutletPurchase.find({
+        isVoided: { $ne: true },
+        status: "received",
+        purchaseDate: { $gte: CUTOVER_DATE },
+      }).select("outstandingPaise supplierName silverCostPaise labourCostPaise totalCostPaise totalWeightGrams").lean(),
+    ]);
+    const openingBalances = {
+      cash: (openingSnapshot?.cashPaise || 0) / 100,
+      bank: (openingSnapshot?.bankPaise || 0) / 100,
+      verified: openingSnapshot?.verified === true,
+    };
+
+    const periodCollections = datedCollectionTotals(
+      paymentsInPeriod(allSales, effectiveFrom, to || null)
+    );
+    const lifetimeCollections = datedCollectionTotals(
+      paymentsInPeriod(allSales, BOOKS_START_DATE, null)
+    );
 
     const manualBalances =
       calculateManualAccountBalances(allTransactions);
@@ -299,7 +331,9 @@ export async function GET(request) {
       account,
       salesCollections: lifetimeCollections[account],
       manualNetMovement: manualBalances[account],
+      openingBalance: account === "Cash" ? openingBalances.cash : openingBalances.bank,
       balance:
+        (account === "Cash" ? openingBalances.cash : openingBalances.bank) +
         lifetimeCollections[account] +
         manualBalances[account],
     }));
@@ -370,37 +404,15 @@ export async function GET(request) {
       (sale) => sale.balance
     );
 
-    // Profit uses permanent sale-time snapshots only.
-    // Historical acquisition/source costs are not used.
-    // GST is not deducted from profit.
-    let estimatedProductProfit = 0;
-    let salesWithUnknownCost = 0;
-
-    for (const sale of periodSales) {
-      for (const item of sale.items || []) {
-        const hasProfitSnapshot =
-          item.profitAtSale !== null &&
-          item.profitAtSale !== undefined &&
-          Number.isFinite(Number(item.profitAtSale));
-
-        const hasCostSnapshot =
-          item.costAtSale !== null &&
-          item.costAtSale !== undefined &&
-          Number.isFinite(Number(item.costAtSale));
-
-        if (hasProfitSnapshot) {
-          estimatedProductProfit += num(item.profitAtSale);
-        } else if (hasCostSnapshot) {
-          estimatedProductProfit +=
-            num(item.finalPrice) - num(item.costAtSale);
-        } else {
-          salesWithUnknownCost += 1;
-        }
-      }
-    }
-
-    estimatedProductProfit =
-      Math.round(estimatedProductProfit * 100) / 100;
+    // Ek hi profit definition (lib/profit.js): GST ke bina.
+    const periodProfit = profitSummary(periodSales, {
+      expenses,
+      otherIncome,
+    });
+    // Cost missing ho to profit null (incomplete) — 0 dikhana jhooth
+    // hai, andaza nahi lagate (lib/profit.js ka hi niyam).
+    const estimatedProductProfit = periodProfit.grossProfit;
+    const salesWithUnknownCost = periodProfit.missingCostItems;
 
     const founderSummary = ["Mayank", "Krishna"].map(
       (person) => ({
@@ -432,8 +444,64 @@ export async function GET(request) {
           ),
           (t) => t.amount
         ),
+
+        // Business expense founder ne apni jeb se diya: outlet cash/bank
+        // untouched, lekin business ko founder ko paisa dena hai (payable).
+        expensesPaidFromPocket: sum(
+          periodTransactions.filter(
+            (t) =>
+              t.type === "expense" &&
+              t.person === person &&
+              (t.paymentSource === "founder" || t.account === "Founder")
+          ),
+          (t) => t.amount
+        ),
       })
     );
+
+    // Founder payable lifetime hai (selected period ka nahi): books start
+    // se ab tak ke loan + jeb se diye kharche − withdrawals/repayments.
+    // Negative matlab founder ne payable se zyada nikaal liya hai.
+    for (const founder of founderSummary) {
+      const person = founder.person;
+      founder.lifetimeLoansGiven = sum(
+        allTransactions.filter(
+          (t) => t.type === "founder_loan" && t.person === person
+        ),
+        (t) => t.amount
+      );
+      founder.lifetimeExpensesPaidFromPocket = sum(
+        allTransactions.filter(
+          (t) =>
+            t.type === "expense" &&
+            t.person === person &&
+            (t.paymentSource === "founder" || t.account === "Founder")
+        ),
+        (t) => t.amount
+      );
+      founder.lifetimeWithdrawals = sum(
+        allTransactions.filter(
+          (t) => t.type === "founder_withdrawal" && t.person === person
+        ),
+        (t) => t.amount
+      );
+      founder.lifetimeCapitalAdded = sum(
+        allTransactions.filter(
+          (t) => t.type === "capital_contribution" && t.person === person
+        ),
+        (t) => t.amount
+      );
+      founder.openingPayable =
+        (openingSnapshot?.founders || []).find((f) => f.founder === person)
+          ?.loanOutstanding || 0;
+      founder.payableToFounder =
+        founder.openingPayable +
+        founder.lifetimeLoansGiven +
+        founder.lifetimeExpensesPaidFromPocket -
+        founder.lifetimeWithdrawals;
+      founder.netFounderBalance =
+        founder.lifetimeCapitalAdded + founder.payableToFounder;
+    }
 
     return NextResponse.json({
       success: true,
@@ -448,19 +516,30 @@ export async function GET(request) {
         capitalAdded,
         founderLoans,
         founderWithdrawals,
+        founderExpensesPaid: sum(founderSummary, (f) => f.expensesPaidFromPocket),
+        founderPayable: sum(founderSummary, (f) => f.payableToFounder),
         inventoryPurchases,
         supplierPayments,
         otherIncome,
         refunds,
         estimatedProductProfit,
+        profitBreakdown: periodProfit,
+        gstPayable: periodProfit.gstPayable,
+        salesExGst: periodProfit.salesExGst,
 
-        estimatedOperatingResult:
-          estimatedProductProfit +
-          otherIncome -
-          expenses -
-          refunds,
+        // Refund profit se nahi kat-ta: cancelled bill periodSales
+        // (sirf completed) me hai hi nahi, uska profit pehle se
+        // bahar hai — refund sirf cash wapas hai, dobara kaatna
+        // double-count hoga. Cost missing ho to yeh bhi null hai.
+        estimatedOperatingResult: periodProfit.netProfit,
+        profitComplete: periodProfit.complete,
 
         salesWithUnknownCost,
+        openingBalances,
+        supplierDue: supplierPayableSummary({
+          opening: openingSnapshot,
+          purchases: supplierPurchases,
+        }),
       },
 
       accountBalances,
@@ -468,10 +547,10 @@ export async function GET(request) {
       sales: periodSales,
       transactions: periodTransactions,
 
-      booksStartDate: "2026-10-27",
+      booksStartDate: CUTOVER_DATE_TEXT,
 
       note:
-        "Books begin on 27 October 2026. Sales collections are grouped by bill creation date because separate collection timestamps are not yet implemented. Verify opening balances before relying on Cash and Bank balances.",
+        `Books begin on ${CUTOVER_DATE_TEXT} from verified opening balances. Collections are recorded on the payment date (due collections on their collection date). Profit excludes GST; GST payable is shown separately. Verify opening balances before relying on Cash and Bank balances.`,
     });
   } catch (error) {
     console.error("Expenses GET error:", error);
@@ -545,9 +624,10 @@ export async function POST(request) {
 
     if (parsedTransactionDate < BOOKS_START_DATE) {
       return errorResponse(
-        "Transaction date cannot be before 27 October 2026"
+        `Transaction date cannot be before ${CUTOVER_DATE_TEXT} (opening balances carry the earlier period)`
       );
     }
+
 
     const safeIdempotencyKey =
       String(idempotencyKey || "").trim();
@@ -572,6 +652,12 @@ export async function POST(request) {
       }
     }
 
+// Month-lock: backdated entry in a closed month is rejected.
+    // (opening_balance type bhi yahi se aata hai — band mahine ki date
+    // se opening entry bhi nahi chalegi; opening-balances route alag hai.)
+    const lockError = await monthLockError(parsedTransactionDate);
+    if (lockError) return errorResponse(lockError, 409);
+
     if (!String(category || "").trim()) {
       return errorResponse("Category is required");
     }
@@ -580,11 +666,24 @@ export async function POST(request) {
       return errorResponse("Invalid person");
     }
 
-    if (!METHODS.includes(paymentMethod)) {
+    const founderPaidExpense =
+      type === "expense" && FOUNDERS.includes(person);
+
+    // Transfer me method account se banta hai: Cash se nikala to "Cash",
+    // Bank se nikala (Bank -> Cash) to "Bank Transfer". Client "Bank"
+    // bhej de to bhi yahi sahi method save hoga.
+    const effectivePaymentMethod =
+      type === "transfer"
+        ? account === "Cash"
+          ? "Cash"
+          : "Bank Transfer"
+        : paymentMethod;
+
+    if (!METHODS.includes(effectivePaymentMethod)) {
       return errorResponse("Invalid payment method");
     }
 
-    if (!ACCOUNTS.includes(account)) {
+    if (!founderPaidExpense && !ACCOUNTS.includes(account)) {
       return errorResponse("Account must be Cash or Bank");
     }
 
@@ -624,8 +723,10 @@ export async function POST(request) {
       category: String(category).trim(),
       description: String(description).trim(),
       person,
-      paymentMethod,
-      account,
+      paymentMethod: founderPaidExpense ? "Other" : effectivePaymentMethod,
+      // Paid personally by founder gaya paisa outlet Cash/Bank ko haath nahi lagata.
+      account: founderPaidExpense ? "Founder" : account,
+      paymentSource: founderPaidExpense ? "founder" : "outlet",
       direction: config.direction,
       profitTreatment: config.treatment,
       reference: String(reference).trim(),
@@ -662,6 +763,25 @@ export async function POST(request) {
       500
     );
   }
+}
+
+// System se bani/linked entry yahan se void nahi hogi — void karne se
+// purchase/bill ka hisaab ledger se alag ho jayega. Correction usi flow
+// se karo jahan se entry bani thi (purchase / bill cancel / due collection).
+function systemLinkedVoidBlock(tx) {
+  if (tx.purchaseId) {
+    return "This entry is linked to a stock purchase and cannot be voided here. Correct it from the purchase record.";
+  }
+  if (tx.type === "sale_collection") {
+    return "This is a system entry for a due collection linked to a bill and cannot be voided here.";
+  }
+  if (tx.category === "Bill Cancel Refund") {
+    return "This is a system entry for a cancelled-bill refund and cannot be voided here.";
+  }
+  if (tx.reversalOf || tx.reversedBy) {
+    return "This entry is linked to a reversal and cannot be voided here.";
+  }
+  return null;
 }
 
 // ======================================================
@@ -707,6 +827,16 @@ export async function DELETE(request) {
         409
       );
     }
+
+    const voidBlock = systemLinkedVoidBlock(current);
+    if (voidBlock) return errorResponse(voidBlock, 409);
+
+    // Month-lock: band mahine ki entry void nahi hogi; correction
+    // current khule mahine me karo.
+    const lockError = await monthLockError(
+      current.transactionDate || current.createdAt
+    );
+    if (lockError) return errorResponse(lockError, 409);
 
     current.isVoided = true;
     current.voidReason = reason;

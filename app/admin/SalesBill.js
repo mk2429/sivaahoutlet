@@ -125,12 +125,12 @@ export default function SalesBills() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || "Bills load nahi ho paaye.");
+        throw new Error(data.message || "Could not load bills.");
       }
 
       setSales(Array.isArray(data.sales) ? data.sales : []);
     } catch (err) {
-      setError(err.message || "Bills load nahi ho paaye.");
+      setError(err.message || "Could not load bills.");
     } finally {
       setLoading(false);
     }
@@ -279,7 +279,7 @@ export default function SalesBills() {
     const billLabel = sale.billNumber || sale._id;
 
     const confirmed = window.confirm(
-      `Are you sure you want to delete bill ${billLabel}?\n\n` +
+      `Are you sure you want to cancel bill ${billLabel}?\n\n` +
         "This action will remove the bill and attempt to restore its sold stock. " +
         "Please verify the bill and stock before proceeding."
     );
@@ -287,16 +287,18 @@ export default function SalesBills() {
     if (!confirmed) return;
 
     const deleteCode = window.prompt(
-      "Enter the admin bill deletion code:"
+      "Enter the admin bill cancellation code:"
     );
 
     if (deleteCode === null) return;
 
     if (!deleteCode.trim()) {
-      setError("Deletion code is required.");
+      setError("Cancellation code is required.");
       return;
     }
 
+    const reason = window.prompt("Cancellation reason (required for audit):");
+    if (!reason || !reason.trim()) { setError("Cancellation reason is required."); return; }
     setDeletingId(sale._id);
     setError("");
     setMessage("");
@@ -309,14 +311,14 @@ export default function SalesBills() {
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ deleteCode }),
+          body: JSON.stringify({ deleteCode, reason }),
         }
       );
 
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || "Bill delete nahi hua.");
+        throw new Error(data.message || "Could not delete the bill.");
       }
 
       setSales((previous) =>
@@ -327,7 +329,7 @@ export default function SalesBills() {
         data.message || `Bill ${billLabel} deleted successfully.`
       );
     } catch (err) {
-      setError(err.message || "Bill delete nahi hua.");
+      setError(err.message || "Could not delete the bill.");
     } finally {
       setDeletingId("");
     }
@@ -377,25 +379,25 @@ export default function SalesBills() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard
           label="Matching Bills"
-          value={summary.count}
+          value={loading ? "Loading..." : summary.count}
           note="Based on current filters"
         />
 
         <SummaryCard
           label="Total Bill Amount"
-          value={money(summary.amount)}
+          value={loading ? "Loading..." : money(summary.amount)}
           note="Net amount of matching bills"
         />
 
         <SummaryCard
           label="Amount Collected"
-          value={money(summary.paid)}
+          value={loading ? "Loading..." : money(summary.paid)}
           note="Recorded payments"
         />
 
         <SummaryCard
           label="Outstanding Balance"
-          value={money(summary.balance)}
+          value={loading ? "Loading..." : money(summary.balance)}
           note="Recorded balance of matching bills"
         />
       </div>
@@ -607,8 +609,8 @@ export default function SalesBills() {
                           className="text-sm font-medium text-red-600 hover:underline disabled:opacity-50"
                         >
                           {deletingId === sale._id
-                            ? "Deleting..."
-                            : "Delete Bill"}
+                            ? "Cancelling..."
+                            : "Cancel Bill"}
                         </button>
                       </div>
                     </td>
@@ -690,8 +692,8 @@ export default function SalesBills() {
                     className="text-sm font-medium text-red-600 hover:underline disabled:opacity-50"
                   >
                     {deletingId === sale._id
-                      ? "Deleting..."
-                      : "Delete Bill"}
+                      ? "Cancelling..."
+                      : "Cancel Bill"}
                   </button>
                 </div>
               </article>

@@ -799,3 +799,14 @@
         font-size: 12px;
     }
 }
+/* Checkboxes: normal size, not full-width panel inputs */
+.sale-panel input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: #111827;
+  cursor: pointer;
+}

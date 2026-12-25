@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { monthKeyForDate, monthLockError } from "@/lib/month-lock";
 
 import JewelleryLedger from "@/app/models/JewelleryLedger";
 import SilverMatch from "@/app/models/SilverMatch";
@@ -32,6 +33,15 @@ function toMilligrams(value) {
 
 function fromMilligrams(value) {
     return Number((value / 1000).toFixed(3));
+}
+
+// Calendar day in India time. Same-day rule: stock received on the
+// same day as a sale can replace that sale, whatever the time order.
+function indiaDayKey(date) {
+    return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date(date));
 }
 
 export async function GET() {
@@ -130,7 +140,13 @@ export async function GET() {
                 totalGrams: fromMilligrams(totalMilligrams),
                 matchedGrams: fromMilligrams(matchedMilligrams),
                 remainingGrams: fromMilligrams(remainingMilligrams),
-                saleSilverRatePerGram: Number(sale.silverRateAtSale),
+                saleSilverRatePerGram: Number.isFinite(Number(sale.silverRateAtSale))
+                    ? Number(sale.silverRateAtSale)
+                    : 0,
+                // POST skips sales without a positive rate; preview must too.
+                rateAvailable:
+                    Number.isFinite(Number(sale.silverRateAtSale)) &&
+                    Number(sale.silverRateAtSale) > 0,
             });
         }
 
@@ -182,12 +198,35 @@ export async function GET() {
                     entry.labourPerGram === undefined
                         ? null
                         : Number(entry.labourPerGram),
+                // Zero rate is NOT eligible: POST skips rate <= 0 receipts,
+                // so preview/summary must treat 0 the same way.
                 rateAvailable:
-                    Number.isFinite(Number(entry.sourceSilverRate)) &&
                     entry.sourceSilverRate !== null &&
-                    entry.sourceSilverRate !== undefined,
+                    entry.sourceSilverRate !== undefined &&
+                    Number.isFinite(Number(entry.sourceSilverRate)) &&
+                    Number(entry.sourceSilverRate) > 0,
             });
         }
+
+        // Band mahine ki receipt ka match usi mahine me date hoga,
+        // isliye woh allocation confirm nahi ho sakta. Preview/simulation
+        // me use shamil mat karo (POST bhi use skip karke report karta
+        // hai) — warna preview woh grams dikhayega jo match honge hi nahi.
+        const closedMonthByKey = new Map();
+        for (const item of availableReplacementStock) {
+            const key = monthKeyForDate(item.receivedDate);
+            item.monthKey = key;
+            if (!closedMonthByKey.has(key)) {
+                closedMonthByKey.set(
+                    key,
+                    Boolean(await monthLockError(item.receivedDate))
+                );
+            }
+            item.closedMonth = closedMonthByKey.get(key);
+        }
+        const skippedClosedMonthReceipts = availableReplacementStock.filter(
+            (item) => item.closedMonth && item.rateAvailable
+        );
 
         // 5. Summary.
         const totalUnmatchedMilligrams = unmatchedSales.reduce(
@@ -200,7 +239,7 @@ export async function GET() {
             0
         );
 
-        const eligibleReplacementMilligrams =
+        const rateValidReplacementMilligrams =
             availableReplacementStock
                 .filter((item) => item.rateAvailable)
                 .reduce(
@@ -208,8 +247,73 @@ export async function GET() {
                     0
                 );
 
+        // Eligibility from simulation, not a raw sum: run the same FIFO
+        // the POST runs (positive rates only, same-day rule, a receipt
+        // only matches sales already queued — leftover receipt grams do
+        // not carry forward to later sales). eligibleReplacementGrams is
+        // therefore the grams that would actually match right now.
+        const simEvents = [
+            ...unmatchedSales
+                .filter((item) => item.rateAvailable)
+                .map((item) => ({
+                    type: "sale",
+                    date: new Date(item.saleDate),
+                    remainingMg: toMilligrams(item.remainingGrams),
+                })),
+            ...availableReplacementStock
+                .filter((item) => item.rateAvailable && !item.closedMonth)
+                .map((item) => ({
+                    type: "receipt",
+                    date: new Date(item.receivedDate),
+                    remainingMg: toMilligrams(item.remainingGrams),
+                })),
+        ].sort((a, b) => {
+            const dayDifference = indiaDayKey(a.date).localeCompare(indiaDayKey(b.date));
+            if (dayDifference !== 0) return dayDifference;
+            if (a.type !== b.type) return a.type === "sale" ? -1 : 1;
+            return a.date.getTime() - b.date.getTime();
+        });
+
+        const simQueue = [];
+        let simulatedMatchedMilligrams = 0;
+
+        for (const event of simEvents) {
+            if (event.type === "sale") {
+                simQueue.push(event);
+                continue;
+            }
+            let receiptRemainingMg = event.remainingMg;
+            while (receiptRemainingMg > 0 && simQueue.length > 0) {
+                const matchedMg = Math.min(simQueue[0].remainingMg, receiptRemainingMg);
+                if (matchedMg <= 0) {
+                    simQueue.shift();
+                    continue;
+                }
+                simQueue[0].remainingMg -= matchedMg;
+                receiptRemainingMg -= matchedMg;
+                simulatedMatchedMilligrams += matchedMg;
+                if (simQueue[0].remainingMg === 0) simQueue.shift();
+            }
+        }
+
+        const simulatedRemainingMilligrams = simQueue.reduce(
+            (sum, item) => sum + item.remainingMg,
+            0
+        );
+        const eligibleReplacementMilligrams = simulatedMatchedMilligrams;
+
+        const matchHistoryDocs = await SilverMatch.find({})
+            .sort({ matchDate: -1, createdAt: -1 })
+            .limit(100)
+            .lean();
+        const historySaleIds = [...new Set(matchHistoryDocs.map(m=>String(m.saleId)))];
+        const historySales = historySaleIds.length ? await Sale.find({_id:{$in:historySaleIds}}).select("_id billNumber").lean() : [];
+        const historyBill = new Map(historySales.map(sale=>[String(sale._id), sale.billNumber]));
+        const matchHistory = matchHistoryDocs.map(m=>({...m, _id:String(m._id), saleId:String(m.saleId), pieceId:String(m.pieceId), saleLedgerEntryId:String(m.saleLedgerEntryId), replacementLedgerEntryId:String(m.replacementLedgerEntryId), billNumber: historyBill.get(String(m.saleId)) || ""}));
+
         return NextResponse.json({
             success: true,
+            matchHistory,
             summary: {
                 unmatchedSalesCount: unmatchedSales.length,
                 replacementEntriesCount:
@@ -218,15 +322,39 @@ export async function GET() {
                     fromMilligrams(totalUnmatchedMilligrams),
                 totalReplacementGrams:
                     fromMilligrams(totalReplacementMilligrams),
+                // Simulation-usable grams (see above), not raw stock sum.
                 eligibleReplacementGrams:
                     fromMilligrams(eligibleReplacementMilligrams),
+                rateValidReplacementGrams:
+                    fromMilligrams(rateValidReplacementMilligrams),
+                simulatedMatchedGrams:
+                    fromMilligrams(simulatedMatchedMilligrams),
+                simulatedRemainingUnmatchedGrams:
+                    fromMilligrams(simulatedRemainingMilligrams),
+                skippedSalesWithoutRate: unmatchedSales.filter(
+                    (item) => !item.rateAvailable
+                ).length,
+                skippedReceiptsWithoutRate: availableReplacementStock.filter(
+                    (item) => !item.rateAvailable
+                ).length,
+                skippedClosedMonthReceipts: skippedClosedMonthReceipts.length,
+                skippedClosedMonthGrams: fromMilligrams(
+                    skippedClosedMonthReceipts.reduce(
+                        (sum, item) => sum + toMilligrams(item.remainingGrams),
+                        0
+                    )
+                ),
+                closedMonths: [
+                    ...new Set(
+                        skippedClosedMonthReceipts.map((item) => item.monthKey)
+                    ),
+                ],
                 insufficientReplacementStock:
-                    eligibleReplacementMilligrams <
-                    totalUnmatchedMilligrams,
+                    simulatedRemainingMilligrams > 0,
             },
             unmatchedSales,
             availableReplacementStock,
-            note: "Read-only preview. No silver matches have been created or modified.",
+            note: "Same-day rule: stock received on the same day as a sale can match that sale. Read-only preview; no matches created yet.",
         });
     } catch (e) {
         console.error("Silver matching GET error:", e);
@@ -446,96 +574,155 @@ export async function POST() {
                 });
             }
 
-            // Sales come before receipts if timestamps are identical.
+            // Same-day rule: within one calendar day (India time) sales
+            // enter the queue before receipts, so stock received that
+            // day can match that day's sale even if it arrived earlier
+            // in the day. Receipts from earlier days still cannot match
+            // later sales: their leftover is not carried forward.
             events.sort((a, b) => {
-                const dateDifference =
-                    a.date.getTime() - b.date.getTime();
-
-                if (dateDifference !== 0) return dateDifference;
-
-                if (a.type === b.type) return 0;
-
-                return a.type === "sale" ? -1 : 1;
+                const dayDifference = indiaDayKey(a.date).localeCompare(indiaDayKey(b.date));
+                if (dayDifference !== 0) return dayDifference;
+                if (a.type !== b.type) return a.type === "sale" ? -1 : 1;
+                return a.date.getTime() - b.date.getTime();
             });
 
             // 5. FIFO allocation.
-            const unmatchedQueue = [];
-            const allocations = [];
-
-            let matchedTotalMg = 0;
-            let adjustmentTotalPaise = 0;
-
+            // Month-lock: match receipt ki date (matchDate) par date
+            // hota hai aur monthly closing use usi mahine me ginata
+            // hai, isliye band mahine me allocation confirm nahi ho
+            // sakta. Pehle poori run hi reject ho jati thi — ek band
+            // mahine ki receipt saari matching rok deti thi (deadlock).
+            // Ab: band mahine wali allocations skip + report hoti hain,
+            // khule mahine wali confirm hoti hain. Band receipt queue
+            // ke grams bhi nahi khaati, taaki baad ki khuli receipt
+            // usi sale ko match kar sake. (Sale ka mahina lock nahi
+            // hai: purani sale ko current receipt se match karna hi
+            // normal flow hai.)
+            const lockByMonth = new Map();
             for (const event of events) {
-                if (event.type === "sale") {
-                    unmatchedQueue.push(event);
-                    continue;
-                }
-
-                // A receipt can only replace silver already sold.
-                let receiptRemainingMg = event.remainingMg;
-
-                while (
-                    receiptRemainingMg > 0 &&
-                    unmatchedQueue.length > 0
-                ) {
-                    const saleEvent = unmatchedQueue[0];
-
-                    const matchedMg = Math.min(
-                        saleEvent.remainingMg,
-                        receiptRemainingMg
+                if (event.type !== "receipt") continue;
+                const key = monthKeyForDate(event.date);
+                event.monthKey = key;
+                if (!lockByMonth.has(key)) {
+                    lockByMonth.set(
+                        key,
+                        Boolean(
+                            await monthLockError(event.date, { session })
+                        )
                     );
+                }
+                event.closedMonth = lockByMonth.get(key);
+            }
 
-                    if (matchedMg <= 0) {
-                        unmatchedQueue.shift();
+            function runFifo(includeClosedMonthReceipts) {
+                const queue = [];
+                const fifoAllocations = [];
+                let fifoMatchedMg = 0;
+                let fifoAdjustmentPaise = 0;
+
+                for (const original of events) {
+                    // Har run ke liye taaza copy — pehli (report wali)
+                    // run dusri (confirm wali) run ke grams na khaye.
+                    const event = { ...original };
+                    if (event.type === "sale") {
+                        queue.push(event);
+                        continue;
+                    }
+                    if (event.closedMonth && !includeClosedMonthReceipts) {
                         continue;
                     }
 
-                    const saleRate = Number(
-                        saleEvent.sale.silverRateAtSale
-                    );
+                    // A receipt can only replace silver already sold.
+                    let receiptRemainingMg = event.remainingMg;
 
-                    const replacementRate = event.rate;
+                    while (
+                        receiptRemainingMg > 0 &&
+                        queue.length > 0
+                    ) {
+                        const saleEvent = queue[0];
 
-                    // mg × rupees/gram ÷ 10 = paise
-                    const adjustmentPaise = Math.round(
-                        (matchedMg * (saleRate - replacementRate)) / 10
-                    );
+                        const matchedMg = Math.min(
+                            saleEvent.remainingMg,
+                            receiptRemainingMg
+                        );
 
-                    const matchedGrams = Number(
-                        (matchedMg / 1000).toFixed(3)
-                    );
+                        if (matchedMg <= 0) {
+                            queue.shift();
+                            continue;
+                        }
 
-                    allocations.push({
-                        saleId: saleEvent.sale._id,
-                        pieceId: saleEvent.entry.pieceId,
-                        saleLedgerEntryId: saleEvent.entry._id,
-                        replacementLedgerEntryId: event.entry._id,
-                        matchedGrams,
-                        saleSilverRatePerGram: saleRate,
-                        replacementSilverRatePerGram:
-                            replacementRate,
-                        adjustmentPaise,
-                        matchDate: event.date,
-                        status: "confirmed",
-                        createdBy: "admin",
-                        notes: "Automatic chronological FIFO matching",
-                    });
+                        const saleRate = Number(
+                            saleEvent.sale.silverRateAtSale
+                        );
 
-                    saleEvent.remainingMg -= matchedMg;
-                    receiptRemainingMg -= matchedMg;
+                        const replacementRate = event.rate;
 
-                    matchedTotalMg += matchedMg;
-                    adjustmentTotalPaise += adjustmentPaise;
+                        // mg × rupees/gram ÷ 10 = paise
+                        const adjustmentPaise = Math.round(
+                            (matchedMg * (saleRate - replacementRate)) / 10
+                        );
 
-                    if (saleEvent.remainingMg === 0) {
-                        unmatchedQueue.shift();
+                        const matchedGrams = Number(
+                            (matchedMg / 1000).toFixed(3)
+                        );
+
+                        fifoAllocations.push({
+                            saleId: saleEvent.sale._id,
+                            pieceId: saleEvent.entry.pieceId,
+                            saleLedgerEntryId: saleEvent.entry._id,
+                            replacementLedgerEntryId: event.entry._id,
+                            matchedGrams,
+                            saleSilverRatePerGram: saleRate,
+                            replacementSilverRatePerGram:
+                                replacementRate,
+                            adjustmentPaise,
+                            matchDate: event.date,
+                            monthKey: event.monthKey,
+                            closedMonth: Boolean(event.closedMonth),
+                            status: "confirmed",
+                            createdBy: "admin",
+                            notes: "Automatic FIFO matching (same-day receipts eligible)",
+                        });
+
+                        saleEvent.remainingMg -= matchedMg;
+                        receiptRemainingMg -= matchedMg;
+
+                        fifoMatchedMg += matchedMg;
+                        fifoAdjustmentPaise += adjustmentPaise;
+
+                        if (saleEvent.remainingMg === 0) {
+                            queue.shift();
+                        }
                     }
                 }
+
+                return {
+                    allocations: fifoAllocations,
+                    matchedTotalMg: fifoMatchedMg,
+                    adjustmentTotalPaise: fifoAdjustmentPaise,
+                    remainingUnmatchedMg: queue.reduce(
+                        (sum, item) => sum + item.remainingMg,
+                        0
+                    ),
+                };
             }
 
+            // Report ke liye: band mahine ki receipt hoti to kaunsi
+            // allocations banti. Confirm ke liye band receipts hata
+            // kar dobara FIFO — khule mahine wali allocations banti
+            // hain, chahe unki pairing report wali run se alag ho.
+            const skippedClosedMonthAllocations = runFifo(true)
+                .allocations.filter((allocation) => allocation.closedMonth);
+            const confirmedRun = runFifo(false);
+            const allocations = confirmedRun.allocations.map(
+                ({ monthKey, closedMonth, ...allocation }) => allocation
+            );
+            const matchedTotalMg = confirmedRun.matchedTotalMg;
+            const adjustmentTotalPaise = confirmedRun.adjustmentTotalPaise;
+            const remainingUnmatchedMg =
+                confirmedRun.remainingUnmatchedMg;
+
             // 6. Save all allocations atomically.
-         
-// 6. Save all allocations atomically.
 if (allocations.length > 0) {
     await SilverMatch.insertMany(allocations, {
         session,
@@ -615,12 +802,6 @@ if (allocations.length > 0) {
 }
 
 
-            const remainingUnmatchedMg =
-                unmatchedQueue.reduce(
-                    (sum, item) => sum + item.remainingMg,
-                    0
-                );
-
             result = {
                 createdMatches: allocations.length,
                 matchedGrams: Number(
@@ -634,6 +815,45 @@ if (allocations.length > 0) {
                 ),
                 skippedSalesWithoutRate: skippedSales,
                 skippedReceiptsWithoutRate: skippedReceipts,
+                skippedClosedMonthAllocations:
+                    skippedClosedMonthAllocations.length,
+                skippedClosedMonthGrams: Number(
+                    skippedClosedMonthAllocations
+                        .reduce(
+                            (sum, item) => sum + item.matchedGrams,
+                            0
+                        )
+                        .toFixed(3)
+                ),
+                skippedClosedMonths: [
+                    ...new Set(
+                        skippedClosedMonthAllocations.map(
+                            (item) => item.monthKey
+                        )
+                    ),
+                ],
+                skippedClosedMonth: skippedClosedMonthAllocations.map(
+                    (item) => ({
+                        saleId: String(item.saleId),
+                        pieceId: String(item.pieceId),
+                        saleLedgerEntryId: String(
+                            item.saleLedgerEntryId
+                        ),
+                        replacementLedgerEntryId: String(
+                            item.replacementLedgerEntryId
+                        ),
+                        matchedGrams: item.matchedGrams,
+                        saleRate: item.saleSilverRatePerGram,
+                        replacementRate:
+                            item.replacementSilverRatePerGram,
+                        adjustment: Number(
+                            (item.adjustmentPaise / 100).toFixed(2)
+                        ),
+                        matchDate: item.matchDate,
+                        monthKey: item.monthKey,
+                        reason: `Month ${item.monthKey} is closed — allocation skipped, not confirmed.`,
+                    })
+                ),
                 allocations: allocations.map((item) => ({
                     saleId: String(item.saleId),
                     pieceId: String(item.pieceId),
@@ -657,7 +877,10 @@ if (allocations.length > 0) {
 
         return NextResponse.json({
             success: true,
-            message: "FIFO silver matching completed.",
+            message:
+                result?.skippedClosedMonthAllocations > 0
+                    ? `FIFO silver matching completed. ${result.skippedClosedMonthAllocations} allocation(s) (${result.skippedClosedMonthGrams}g) in closed month(s) ${result.skippedClosedMonths.join(", ")} were skipped and not confirmed.`
+                    : "FIFO silver matching completed.",
             result,
         });
     } catch (e) {
@@ -665,7 +888,7 @@ if (allocations.length > 0) {
 
         return error(
             e.message || "Unable to complete silver matching.",
-            500
+            e.status || 500
         );
     } finally {
         if (session) {

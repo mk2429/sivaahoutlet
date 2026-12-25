@@ -48,6 +48,10 @@ export default function WholesaleSalePage() {
       try {
         const data = await safeFetchJson("/api/admin/wholesale-sales");
         setInStockPieces(data.pieces || []);
+        const todayRate = Number(data.silverRate?.ratePerGram || 0);
+        if (todayRate > 0) {
+          setSilverRate((current) => current || String(todayRate));
+        }
       } catch (err) {
         setLoadError(err.message);
       } finally {
@@ -64,7 +68,9 @@ export default function WholesaleSalePage() {
     return (
       p.name.toLowerCase().includes(q) ||
       p.sku.toLowerCase().includes(q) ||
-      p.batchId.toLowerCase().includes(q)
+      p.batchId.toLowerCase().includes(q) ||
+      Number(p.weight || 0).toFixed(3).includes(q) ||
+      String(p.weight || "").includes(q)
     );
   });
 
@@ -105,11 +111,31 @@ export default function WholesaleSalePage() {
   const totalWeight = billItems.reduce((sum, i) => sum + i.weight, 0);
   const grossAmount = billItems.reduce((sum, i) => sum + i.finalPrice, 0);
   const netAmount = Math.round(grossAmount);
+  const paidAmount =
+    amountPaid === "" ? netAmount : Math.round(Number(amountPaid) || 0);
+  const validationIssues = [
+    loadingPieces ? "Loading inventory" : "",
+    cart.length === 0 ? "Select at least one piece" : "",
+    !rate || rate <= 0 ? "Enter the silver rate" : "",
+    cart.some(
+      (item) =>
+        item.makingPerGm === "" ||
+        !Number.isFinite(Number(item.makingPerGm)) ||
+        Number(item.makingPerGm) < 0
+    )
+      ? "Enter making/gm for every piece"
+      : "",
+    amountPaid !== "" &&
+    (!Number.isFinite(Number(amountPaid)) || Number(amountPaid) < 0)
+      ? "Enter a valid amount paid"
+      : "",
+    paidAmount > netAmount ? "Amount paid cannot exceed the bill amount" : "",
+  ].filter(Boolean);
+  const canSubmit = validationIssues.length === 0;
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (cart.length === 0) return alert("Select at least one piece.");
-    if (!rate || rate <= 0) return alert("Enter the silver rate for this bill.");
+    if (!canSubmit) return alert(validationIssues.join(". ") + ".");
 
     try {
       setSubmitting(true);
@@ -251,6 +277,7 @@ export default function WholesaleSalePage() {
                   <td style={{ padding: 8, border: "1px solid #ddd" }}>
                     <input
                       type="number"
+                      min="0"
                       step="0.01"
                       required
                       placeholder="Making/gm"
@@ -319,7 +346,7 @@ export default function WholesaleSalePage() {
 
             <button
               type="submit"
-              disabled={submitting || cart.length === 0}
+              disabled={submitting || !canSubmit}
               style={{
                 padding: "10px 18px",
                 background: "#16a34a",
@@ -330,10 +357,15 @@ export default function WholesaleSalePage() {
                 cursor: "pointer",
               }}
             >
-              {submitting ? "Saving..." : "Submit Wholesale Bill"}
+              {submitting ? "Saving..." : "Complete Wholesale Bill"}
             </button>
           </div>
         </div>
+        {!canSubmit && (
+          <p style={{ color: "#6b7280", fontSize: 12 }}>
+            {validationIssues.join(" · ")}
+          </p>
+        )}
       </form>
     </div>
   );

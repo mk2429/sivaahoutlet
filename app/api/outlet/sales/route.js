@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "../../../../lib/outlet-auth";
 import mongoose from "mongoose";
 
 import connectDB from "../../../../lib/db";
@@ -8,6 +9,11 @@ import Discount from "../../../models/Discount";
 import Sale from "../../../models/Sale";
 import InvoiceCounter from "../../../models/InvoiceCounter";
 import JewelleryLedger from "../../../models/JewelleryLedger";
+import { monthLockError } from "../../../../lib/month-lock";
+import { discountSkuMatches, isDiscountExpired } from "../../../../lib/discount";
+import { resolveSalesperson } from "@/lib/salesperson";
+import { isWithinSevenDays } from "@/lib/exchange";
+import { validatePaymentSummary } from "@/lib/payments";
 
 import {
   PACKAGING_COST,
@@ -21,12 +27,6 @@ function error(message, status = 400) {
 
 function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
-}
-
-function roundSellingPrice(price) {
-  if (!Number.isFinite(price) || price <= 0) return null;
-  const hundred = Math.floor(price / 100) * 100;
-  return price - hundred < 50 ? hundred - 1 : hundred + 99;
 }
 
 async function generateInvoiceNumber() {
@@ -51,6 +51,7 @@ async function generateInvoiceNumber() {
 }
 
 export async function POST(request) {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   let session;
 
   try {
@@ -65,6 +66,7 @@ export async function POST(request) {
       paymentMethod = "Cash",
       paymentSummary = [],
       amountPaid,
+      salespersonId = null,
       salespersonName = "",
     } = body;
 
@@ -86,6 +88,18 @@ export async function POST(request) {
     }
 
     await connectDB();
+
+    const salesperson = await resolveSalesperson({
+      salespersonId,
+      salespersonName,
+    });
+    if (!salesperson) {
+      return error("Please select a valid salesperson.");
+    }
+
+    // Month-lock: sale date is today; if this month is already closed, reject.
+    const lockError = await monthLockError(new Date());
+    if (lockError) return error(lockError, 409);
 
     const db = mongoose.connection.db;
 
@@ -151,9 +165,9 @@ export async function POST(request) {
         return error(`${product.name}: cost calculation failed.`);
       }
 
-      const listPrice = roundSellingPrice(
-        pricing.cpToday / ((1 - 0.15) * (1 - 0.25))
-      );
+      // Ek hi selling price: dashboard wala pricing.sp.
+      // (Pehle 15% wala alag formula tha — sale bill sasta banta tha.)
+      const listPrice = pricing.sp;
 
       if (!listPrice) {
         return error("Could not calculate a selling price.");
@@ -182,9 +196,6 @@ export async function POST(request) {
     // 2. Validate returned/replaced pieces (unworn items sold in last 7 days)
     const validatedReplacements = [];
     const seenReturnedPieces = new Set();
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    sevenDaysAgo.setHours(0, 0, 0, 0);
 
     if (
       Array.isArray(requestedReplacements) &&
@@ -210,7 +221,25 @@ export async function POST(request) {
           return error("Original invoice for replacement was not found.");
         }
 
-        if (new Date(oldSale.createdAt) < sevenDaysAgo) {
+        if (
+          oldSale.saleType === "wholesale" ||
+          /^\s*wholesale\s*$/i.test(oldSale.customerSnapshot?.name || "")
+        ) {
+          return error("Replace/exchange is not available on wholesale bills.");
+        }
+
+        if (
+          oldSale.customerId &&
+          customerId &&
+          String(customerId) !== String(oldSale.customerId)
+        ) {
+          return error(
+            `Bill ${oldSale.billNumber} belongs to ${oldSale.customerSnapshot?.name || "another customer"} — replacement must be for the same customer.`
+          );
+        }
+
+        // IST calendar seema — lib/exchange.js ka ek hi niyam.
+        if (!isWithinSevenDays(oldSale.createdAt)) {
           return error(
             `Invoice ${oldSale.billNumber} is older than 7 days and cannot be replaced.`
           );
@@ -255,10 +284,13 @@ export async function POST(request) {
             0
         );
 
+        // Purana profit GST ke bina: naye bill ka snapshot pehle se ex-GST,
+        // purane bill ka snapshot GST-inclusive tha isliye credit par GST ghatao.
+        const gstRateForOld = Number(oldSale.taxSnapshot?.rate) || 3;
         const originalItemProfit =
-          oldItem.profitAtSale != null
+          oldSale.profitBasis === "ex_gst" && oldItem.profitAtSale != null
             ? Number(oldItem.profitAtSale)
-            : round2(creditAmount - oldItemCost);
+            : round2(creditAmount / (1 + gstRateForOld / 100) - oldItemCost);
 
         validatedReplacements.push({
           originalSaleId: oldSale._id,
@@ -330,7 +362,7 @@ export async function POST(request) {
         return error("This discount has not started yet.");
       }
 
-      if (discount.endDate && new Date(discount.endDate) < now) {
+      if (isDiscountExpired(discount, now)) {
         return error("This discount has expired.");
       }
 
@@ -348,7 +380,7 @@ export async function POST(request) {
         }
 
         if (discount.applicability === "sku") {
-          return (discount.skus || []).includes(item.sku);
+          return discountSkuMatches(discount.skus, item.sku);
         }
 
         return true;
@@ -437,30 +469,22 @@ export async function POST(request) {
       );
     }
 
-    const validPaymentSummary = Array.isArray(paymentSummary)
-      ? paymentSummary
-      : [];
-
-    const paymentTotal = validPaymentSummary.reduce(
-      (sum, line) => sum + Number(line.amount || 0),
-      0
-    );
-
-    if (
-      validPaymentSummary.length &&
-      (validPaymentSummary.some(
-        (line) =>
-          !allowedMethods.includes(line.method) ||
-          !Number.isFinite(Number(line.amount)) ||
-          Number(line.amount) < 0
-      ) ||
-        Math.abs(round2(paymentTotal) - paid) > 0.001)
-    ) {
-      return error("Payment breakdown must equal the amount received.");
-    }
+    // Wholesale wale hi payment rules (lib/payments.js): method/summary
+    // consistency, Split par >= 2 lines, zero/negative/non-array
+    // reject, koi silent method conversion nahi.
+    const paymentCheck = validatePaymentSummary({
+      paymentMethod,
+      paymentSummary,
+      amountPaid: paid,
+    });
+    if (paymentCheck.error) return error(paymentCheck.error);
+    const validPaymentSummary = paymentCheck.paymentSummary;
 
     for (const item of normalizedItems) {
-      item.profitAtSale = round2(item.finalPrice - item.costAtSale);
+      // Profit GST ke bina — GST sarkar ko dena hai, munafa nahi.
+      item.profitAtSale = round2(
+        item.finalPrice / (1 + taxRate / 100) - item.costAtSale
+      );
     }
 
     const totalCostAtSale = round2(
@@ -476,7 +500,7 @@ export async function POST(request) {
     );
 
     const profitAtSale = round2(
-      netAmount - totalCostAtSale - returnedProfitReversed
+      taxableValue - totalCostAtSale - returnedProfitReversed
     );
 
     const billNumber = await generateInvoiceNumber();
@@ -575,6 +599,7 @@ export async function POST(request) {
         [
           {
             billNumber,
+            saleType: validatedReplacements.length ? "exchange" : "retail",
             silverRateAtSale: currentRate,
             customerId: customer?._id || null,
             customerSnapshot: {
@@ -610,6 +635,7 @@ export async function POST(request) {
             discountAmount,
             netAmount,
             totalCostAtSale,
+            profitBasis: "ex_gst",
             returnedProfitReversed,
             profitAtSale,
             taxSnapshot,
@@ -617,7 +643,13 @@ export async function POST(request) {
             balance: round2(payableAfterAdjustments - paid),
             paymentMethod,
             paymentSummary: validPaymentSummary,
-            salespersonName: String(salespersonName || ""),
+            paymentHistory: validPaymentSummary.map((l) => ({
+              method: l.method,
+              amount: Number(l.amount),
+              date: new Date(),
+              kind: "initial",
+            })),
+            ...salesperson,
             status: "completed",
           },
         ],

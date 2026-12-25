@@ -1,5 +1,7 @@
 
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "../../../../lib/outlet-auth";
+import { paymentLines } from "../../../../lib/payments";
 import connectDB from "../../../../lib/db";
 import Sale from "../../../models/Sale";
 import OutletTransaction from "../../../models/OutletTransaction";
@@ -29,35 +31,6 @@ function getISTDayRange() {
   };
 }
 
-function getPayments(sale) {
-  const paid = Math.max(0, num(sale.amountPaid));
-  const summary = Array.isArray(sale.paymentSummary)
-    ? sale.paymentSummary
-    : [];
-
-  const summaryTotal = summary.reduce(
-    (sum, line) => sum + Math.max(0, num(line.amount)),
-    0
-  );
-
-  // Use split-payment lines only when they reconcile with the bill's paid amount.
-  if (summary.length && Math.abs(summaryTotal - paid) < 0.02) {
-    return summary.map((line) => ({
-      method: line.method,
-      amount: Math.max(0, num(line.amount)),
-    }));
-  }
-
-  if (paid <= 0) return [];
-
-  // A Split payment without valid breakdown cannot safely be assigned to Cash/UPI.
-  if (sale.paymentMethod === "Split") {
-    return [{ method: "Unallocated", amount: paid }];
-  }
-
-  return [{ method: sale.paymentMethod || "Other", amount: paid }];
-}
-
 function formatTime(value) {
   return new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
@@ -68,18 +41,29 @@ function formatTime(value) {
 }
 
 export async function GET() {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     await connectDB();
 
     const { date, start, end } = getISTDayRange();
 
-    const [sales, transactions] = await Promise.all([
+    const [sales, receiptSales, transactions] = await Promise.all([
       Sale.find({
         status: "completed",
         createdAt: { $gte: start, $lte: end },
       })
         .sort({ createdAt: 1 })
         .lean(),
+
+      // Aaj paisa aaya ho: aaj ka bill ya purane bill ki due collection.
+      // Receipts sirf inhi bills ki dated payment lines se gini jayengi.
+      Sale.find({
+        status: "completed",
+        $or: [
+          { createdAt: { $gte: start, $lte: end } },
+          { "paymentHistory.date": { $gte: start, $lte: end } },
+        ],
+      }).lean(),
 
       OutletTransaction.find({
         isVoided: { $ne: true },
@@ -112,32 +96,7 @@ export async function GET() {
       grossSales += num(sale.grossAmount);
       discounts += num(sale.discountAmount);
       netSales += num(sale.netAmount);
-      totalCollected += num(sale.amountPaid);
       outstanding += num(sale.balance);
-
-      for (const payment of getPayments(sale)) {
-        const amount = payment.amount;
-
-        switch (payment.method) {
-          case "Cash":
-            payments.cash += amount;
-            break;
-          case "UPI":
-            payments.upi += amount;
-            break;
-          case "Card":
-            payments.card += amount;
-            break;
-          case "Bank Transfer":
-            payments.bankTransfer += amount;
-            break;
-          case "Unallocated":
-            payments.unallocated += amount;
-            break;
-          default:
-            payments.otherPayments += amount;
-        }
-      }
 
       const salespersonName = sale.salespersonName || "Unassigned";
       const person = salespersonMap.get(salespersonName) || {
@@ -146,7 +105,6 @@ export async function GET() {
         billCount: 0,
       };
 
-      person.totalCollected += num(sale.amountPaid);
       person.billCount += 1;
       salespersonMap.set(salespersonName, person);
 
@@ -168,7 +126,7 @@ export async function GET() {
         productMap.set(key, product);
       }
 
-      const paymentSummary = getPayments(sale)
+      const paymentSummary = paymentLines(sale)
         .map((p) => `${p.method}: ₹${round2(p.amount)}`)
         .join(", ") || "Unpaid";
 
@@ -191,6 +149,48 @@ export async function GET() {
       });
     }
 
+    // Receipts: sirf aaj ki dated payment lines, har line ek hi baar.
+    // amountPaid kul jama hai — use ginne se aaj ke bill ki due
+    // collection do baar gin jati thi. Due collection aaj ke cash me
+    // aayegi, lekin sale aaj ki nahi ginati.
+    let dueCollectedToday = 0;
+    for (const sale of receiptSales) {
+      const salespersonName = sale.salespersonName || "Unassigned";
+      for (const line of paymentLines(sale)) {
+        if (line.date < start || line.date > end) continue;
+        if (line.kind === "due_collection") dueCollectedToday += line.amount;
+        totalCollected += line.amount;
+        switch (line.method) {
+          case "Cash":
+            payments.cash += line.amount;
+            break;
+          case "UPI":
+            payments.upi += line.amount;
+            break;
+          case "Card":
+            payments.card += line.amount;
+            break;
+          case "Bank Transfer":
+            payments.bankTransfer += line.amount;
+            break;
+          case "Split":
+          case "Unallocated":
+            // Breakdown ke bina Cash/UPI me surakshit nahi baant sakte.
+            payments.unallocated += line.amount;
+            break;
+          default:
+            payments.otherPayments += line.amount;
+        }
+        const person = salespersonMap.get(salespersonName) || {
+          name: salespersonName,
+          totalCollected: 0,
+          billCount: 0,
+        };
+        person.totalCollected += line.amount;
+        salespersonMap.set(salespersonName, person);
+      }
+    }
+
     let expenses = 0;
     let otherIncome = 0;
     let refunds = 0;
@@ -209,6 +209,7 @@ export async function GET() {
     const transactionDetails = [];
 
     for (const tx of transactions) {
+      if (tx.type === "sale_collection") continue; // cash paymentHistory se gina
       const amount = num(tx.amount);
       const type = tx.type;
       const account = tx.account;
@@ -270,6 +271,7 @@ export async function GET() {
         unallocatedPayments: round2(payments.unallocated),
 
         totalCollected: totalCollectedRounded,
+        dueCollectedToday: round2(dueCollectedToday),
         outstanding: round2(outstanding),
 
         salespersons: Array.from(salespersonMap.values()).map((person) => ({

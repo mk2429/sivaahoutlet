@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import "./outlet-dashboard.css";
 import CustomerManager from "./CustomerManager";
+import { calculateSellingBreakdown } from "@/lib/pricing";
 
 const money = (value) =>
   Number(value || 0).toLocaleString("en-IN", {
@@ -21,6 +22,10 @@ const silverRateMoney = (value) =>
 
 async function fetchJson(url) {
   const response = await fetch(url, { cache: "no-store" });
+  if (response.status === 401) {
+    window.location.href = "/outlet-access";
+    throw new Error("Outlet PIN required.");
+  }
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
@@ -30,29 +35,10 @@ async function fetchJson(url) {
   return data;
 }
 
-// Calculates 4-part breakdown: Silver Value (unchanged), Craftsmanship (80% of making), Plating (20% of making), and 3% GST
-function calculatePriceBreakdown({ price, weight, silverRateInclusive }) {
-  const targetPrice = Number(price) || 0;
-  const wt = Number(weight) || 0;
-  const silverRateExcludingGST = Number(silverRateInclusive) / 1.03;
-
-  const gst = Math.round(targetPrice * 0.03);
-  const rawSilverValue = Math.round(wt * silverRateExcludingGST);
-
-  // Silver value stays constant; discount reduces only total making (x)
-  const silverValue = Math.min(rawSilverValue, Math.max(0, targetPrice - gst));
-  const totalMaking = Math.max(0, targetPrice - silverValue - gst);
-
-  const craftsmanship = Math.round(totalMaking * 0.8);
-  const plating = Math.max(0, totalMaking - craftsmanship);
-
-  return {
-    silverValue,
-    craftsmanship,
-    plating,
-    gst,
-  };
-}
+// 4-part breakdown lib/pricing.js se: Silver Value, Craftsmanship
+// (80% of making), Plating (20% of making), GST. Price GST-inclusive
+// hai, isliye GST = price x 3/103 (price ka 3% nahi).
+const calculatePriceBreakdown = calculateSellingBreakdown;
 
 export default function OutletDashboard() {
   const [search, setSearch] = useState("");
@@ -324,7 +310,7 @@ export default function OutletDashboard() {
                 "Loading..."
               ) : silverRate ? (
                 <>
-                  {money(silverRate.withoutGST)}
+                  {money(silverRate.inclusive)}
                   <span>/ g</span>
                 </>
               ) : (
@@ -333,16 +319,11 @@ export default function OutletDashboard() {
             </div>
 
             <p className="silver-rate-note">
-              925 Silver · Rate excluding 3% GST
+              925 Silver · GST inclusive
             </p>
           </div>
 
           <div className="silver-rate-meta">
-            <span>GST-inclusive API rate</span>
-
-            <strong>
-              {silverRate ? `${money(silverRate.inclusive)} / g` : "—"}
-            </strong>
 
             {silverRate?.updatedAt && (
               <small>

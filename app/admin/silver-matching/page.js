@@ -344,7 +344,15 @@ export default function SilverMatchingPage() {
 
   // Read-only FIFO preview.
   const preview = useMemo(() => {
-    const sales = (data?.unmatchedSales || []).map(
+    // Server POST skips zero/missing-rate sales — preview must too,
+    // warna preview allocation aur actual match alag honge.
+    const sales = (data?.unmatchedSales || [])
+      .filter(
+        (item) =>
+          item.rateAvailable !== false &&
+          Number(item.saleSilverRatePerGram) > 0
+      )
+      .map(
       (item) => ({
         type: "sale",
         date: new Date(item.saleDate || 0),
@@ -361,6 +369,7 @@ export default function SilverMatchingPage() {
       .filter(
         (item) =>
           item.rateAvailable &&
+          !item.closedMonth &&
           Number(item.replacementSilverRatePerGram) > 0
       )
       .map((item) => ({
@@ -375,17 +384,18 @@ export default function SilverMatchingPage() {
         ),
       }));
 
-    const events = [...sales, ...receipts].sort(
-      (a, b) => {
-        const delta =
-          a.date.getTime() - b.date.getTime();
-
-        if (delta !== 0) return delta;
-        if (a.type === b.type) return 0;
-
-        return a.type === "sale" ? -1 : 1;
-      }
-    );
+    // Same-day rule: within one calendar day (India time) sales enter
+    // the queue before receipts, so same-day stock can match same-day
+    // sales. Earlier-day receipts cannot match later sales.
+    const dayKey = (d) => new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(d);
+    const events = [...sales, ...receipts].sort((a, b) => {
+      const dayDelta = dayKey(a.date).localeCompare(dayKey(b.date));
+      if (dayDelta !== 0) return dayDelta;
+      if (a.type !== b.type) return a.type === "sale" ? -1 : 1;
+      return a.date.getTime() - b.date.getTime();
+    });
 
     const queue = [];
     const allocations = [];
@@ -530,8 +540,9 @@ export default function SilverMatchingPage() {
           </h1>
 
           <p className="sm-subtitle">
-            Match sold silver with replacement stock
-            receipts in chronological FIFO order.
+            Match sold silver with replacement stock in FIFO order.
+            Same-day rule: stock received on the same day as a sale
+            can match that sale, even if it arrived earlier that day.
             Review the allocation and silver price
             adjustment before confirming.
           </p>
@@ -591,7 +602,7 @@ export default function SilverMatchingPage() {
               : grams(summary.eligibleReplacementGrams)}
           </div>
           <div className="sm-card-note">
-            Received stock with a valid silver rate
+            Grams currently matchable in the FIFO simulation (same-day rule; an older receipt does not match a later sale)
           </div>
         </article>
 
@@ -677,7 +688,14 @@ export default function SilverMatchingPage() {
                     </td>
 
                     <td>
-                      {money(item.saleSilverRatePerGram)}/g
+                      {item.rateAvailable === false ||
+                      !(Number(item.saleSilverRatePerGram) > 0) ? (
+                        <span className="sm-muted">
+                          No rate — match skip hoga
+                        </span>
+                      ) : (
+                        <>{money(item.saleSilverRatePerGram)}/g</>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -801,9 +819,7 @@ export default function SilverMatchingPage() {
 
         {preview.allocations.length === 0 ? (
           <div className="sm-empty">
-            No match can be made yet. A receipt must be
-            dated after the sale and have an eligible
-            silver rate.
+            No match can be made yet. Stock must be received on or after the sale day (same day is allowed) and have a silver rate.
           </div>
         ) : (
           <div className="sm-table-wrap">
@@ -875,13 +891,29 @@ export default function SilverMatchingPage() {
           are not part of this silver-rate adjustment.
         </div>
 
-        {Number(summary.totalUnmatchedGrams || 0) >
-          Number(summary.eligibleReplacementGrams || 0) && (
+        {Number(summary.simulatedRemainingUnmatchedGrams || 0) > 0 && (
           <div className="sm-alert warning">
-            Replacement stock is insufficient to cover all
-            sold grams. FIFO will match only the available
-            eligible quantity; the remaining grams stay
-            unmatched.
+            After simulation, {" "}{grams(summary.simulatedRemainingUnmatchedGrams)} will remain unmatched — eligible replacement stock is insufficient or the receipt predates the sale. FIFO will match only the simulated quantity.
+          </div>
+        )}
+
+        {Number(summary.skippedClosedMonthReceipts || 0) > 0 && (
+          <div className="sm-alert warning">
+            {Number(summary.skippedClosedMonthReceipts)} receipt(s) (
+            {grams(summary.skippedClosedMonthGrams)}) are in closed
+            month(s) {(summary.closedMonths || []).join(", ")} — those
+            allocations will be skipped and reported, open-month
+            allocations will still confirm.
+          </div>
+        )}
+
+        {(Number(summary.skippedSalesWithoutRate || 0) > 0 ||
+          Number(summary.skippedReceiptsWithoutRate || 0) > 0) && (
+          <div className="sm-alert warning">
+            Entries with a zero or missing rate will not match:{" "}
+            {Number(summary.skippedSalesWithoutRate || 0)} sale(s),{" "}
+            {Number(summary.skippedReceiptsWithoutRate || 0)} receipt(s).
+            Correct their silver rates first.
           </div>
         )}
 
@@ -894,6 +926,15 @@ export default function SilverMatchingPage() {
             adjustment {money(result.adjustment)} ·{" "}
             {grams(result.remainingUnmatchedGrams)} still
             unmatched.
+            {Number(result.skippedClosedMonthAllocations || 0) > 0 && (
+              <>
+                {" "}
+                {result.skippedClosedMonthAllocations} allocation(s) (
+                {grams(result.skippedClosedMonthGrams)}) in closed
+                month(s) {(result.skippedClosedMonths || []).join(", ")}{" "}
+                skipped, not confirmed.
+              </>
+            )}
           </div>
         )}
 
@@ -968,7 +1009,7 @@ export default function SilverMatchingPage() {
 
                       <td>
                         <strong>
-                          {String(item.saleId || "").slice(-8) || "—"}
+                          {item.billNumber || String(item.saleId || "").slice(-8) || "—"}
                         </strong>
                         <br />
                         <span className="sm-muted">

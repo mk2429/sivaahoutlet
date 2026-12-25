@@ -1,5 +1,6 @@
 
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "@/lib/outlet-auth";
 import connectDB from "@/lib/db";
 import Customer from "@/app/models/Customer";
 
@@ -8,6 +9,7 @@ function normalizePhone(value) {
 }
 
 export async function GET(request) {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     await connectDB();
 
@@ -26,7 +28,7 @@ export async function GET(request) {
     }
 
     const customers = await Customer.find(filter)
-      .select("-__v")
+      .select("name whatsappNumber gender walletBalance updatedAt")
       .sort({ updatedAt: -1 })
       .limit(100)
       .lean();
@@ -46,6 +48,7 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     await connectDB();
 

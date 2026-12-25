@@ -66,11 +66,11 @@ const initialForm = () => ({
   transactionDate: today(),
   type: "expense",
   amount: "",
-  category: "Rent",
+  category: "",
   description: "",
-  person: "Shared",
-  paymentMethod: "Cash",
-  account: "Cash",
+  person: "",
+  paymentMethod: "",
+  account: "",
   reference: "",
   transferToAccount: "Bank",
 });
@@ -114,7 +114,7 @@ function Metric({ label, value, note, color }) {
           overflowWrap: "anywhere",
         }}
       >
-        {money(value)}
+        {value == null ? "Incomplete" : money(value)}
       </div>
       {note && (
         <div style={{ color: "#6b7280", fontSize: 11, marginTop: 6 }}>
@@ -177,8 +177,11 @@ export default function Expenses() {
       const next = { ...previous, [key]: value };
 
       if (key === "type") {
-        next.category = CATEGORIES[value]?.[0] || "Other";
+        // Category sirf kharche ke liye chunna hai; baaki type me auto.
+        next.category = value === "expense" ? "" : (CATEGORIES[value]?.[0] || "Other");
+        next.person = "";
         if (value === "transfer") {
+          next.paymentMethod = "Cash";
           next.account = "Cash";
           next.transferToAccount = "Bank";
         }
@@ -186,6 +189,10 @@ export default function Expenses() {
 
       if (key === "account" && next.transferToAccount === value) {
         next.transferToAccount = value === "Cash" ? "Bank" : "Cash";
+      }
+
+      if (key === "account" && next.type === "transfer") {
+        next.paymentMethod = value === "Cash" ? "Cash" : "Bank Transfer";
       }
 
       // Cash payment normally moves Cash; all digital methods move Bank.
@@ -213,6 +220,10 @@ const saveTransaction = async (event) => {
 
     const payload = {
       ...form,
+      category: form.type === "expense" ? form.category : (CATEGORIES[form.type]?.[0] || "Other"),
+      person: ["capital_contribution","founder_loan","founder_withdrawal","expense"].includes(form.type) ? (form.person || "Shared") : (form.type === "supplier_payment" ? "Supplier" : "Shared"),
+      paymentMethod: form.type === "expense" && ["Mayank","Krishna"].includes(form.person) ? "Other" : (form.type === "transfer" ? (form.account === "Cash" ? "Cash" : "Bank Transfer") : form.paymentMethod),
+      account: form.type === "expense" && ["Mayank","Krishna"].includes(form.person) ? "Founder" : (form.type === "transfer" ? form.account : (form.paymentMethod === "Cash" ? "Cash" : "Bank")),
       amount: Number(form.amount),
       transactionDate: new Date(
         `${form.transactionDate}T12:00:00`
@@ -332,6 +343,13 @@ const saveTransaction = async (event) => {
           </p>
         </div>
 
+        <button
+          type="button"
+          onClick={() => { setForm({ ...initialForm(), type: "expense" }); setActiveTab("add"); }}
+          style={{ padding: "10px 14px", borderRadius: 8, border: 0, background: "#111827", color: "#fff", fontWeight: 650, cursor: "pointer" }}
+        >
+          + Add Expense
+        </button>
         <button
           type="button"
           onClick={loadData}
@@ -525,6 +543,11 @@ const saveTransaction = async (event) => {
                   note="Funding, not revenue"
                 />
                 <Metric
+                  label="Founder Payable (Lifetime)"
+                  value={summary.founderPayable}
+                  note="Lifetime: founder loans + expenses paid personally − withdrawals/repayments"
+                />
+                <Metric
                   label="Founder Loans"
                   value={summary.founderLoans}
                   note="Payable back to founders"
@@ -540,15 +563,28 @@ const saveTransaction = async (event) => {
                   note="Not automatically an expense"
                 />
                 <Metric
-                  label="Estimated Product Profit"
+                  label="Gross Profit (excl. GST)"
                   value={summary.estimatedProductProfit}
-                  note="Incomplete cost estimate"
+                  note={
+                    summary.estimatedProductProfit == null
+                      ? "Incomplete — some sold items have no cost on record"
+                      : "Sales excl. GST − replacement cost"
+                  }
                   color={summary.estimatedProductProfit < 0 ? "#b91c1c" : "#166534"}
                 />
                 <Metric
-                  label="Estimated Operating Result"
+                  label="GST Payable"
+                  value={summary.gstPayable}
+                  note="Excluded from profit"
+                />
+                <Metric
+                  label="Net Profit (before silver adjustment)"
                   value={summary.estimatedOperatingResult}
-                  note="Not final net profit"
+                  note={
+                    summary.estimatedOperatingResult == null
+                      ? "Incomplete — some sold items have no cost on record"
+                      : "Silver adjustment is included in monthly closing"
+                  }
                   color={summary.estimatedOperatingResult < 0 ? "#b91c1c" : "#166534"}
                 />
               </div>
@@ -669,18 +705,28 @@ const saveTransaction = async (event) => {
     date: t.transactionDate,
     type: t.type,
     title: TYPES.find((x) => x.value === t.type)?.label || t.type,
-    description: t.description || t.category,
+    category: t.category || "—",
+    paidBy: t.person || "Shared",
+    description: t.description || "",
     reference: t.reference || "",
     method: t.paymentMethod || "—",
     account: t.type === "transfer"
       ? `${t.account} → ${t.transferToAccount}`
-      : t.account,
+      : (t.account === "Founder" || t.paymentSource === "founder" ? "Paid personally by founder" : t.account),
     moneyIn: t.direction === "in" && t.type !== "transfer" ? Number(t.amount) || 0 : 0,
     moneyOut: t.direction === "out" && t.type !== "transfer" ? Number(t.amount) || 0 : 0,
     cashIn: t.direction === "in" && t.account === "Cash" && t.type !== "transfer" ? Number(t.amount) || 0 : 0,
     bankIn: t.direction === "in" && t.account === "Bank" && t.type !== "transfer" ? Number(t.amount) || 0 : 0,
     outstanding: 0,
     isSale: false,
+    // Purchase/bill se linked system entry yahan se void nahi hoti.
+    isSystemLinked: Boolean(
+      t.purchaseId ||
+      t.type === "sale_collection" ||
+      t.category === "Bill Cancel Refund" ||
+      t.reversalOf ||
+      t.reversedBy
+    ),
     original: t,
   }));
 
@@ -691,7 +737,7 @@ const saveTransaction = async (event) => {
         (typeFilter === "sale" ? r.isSale : r.type === typeFilter);
 
       const text = [
-        r.title, r.description, r.reference, r.method, r.account,
+        r.title, r.description, r.category, r.paidBy, r.reference, r.method, r.account,
       ].join(" ").toLowerCase();
 
       return matchesType && text.includes(search.toLowerCase());
@@ -787,7 +833,7 @@ const saveTransaction = async (event) => {
             <thead>
               <tr>
                 {[
-                  "Date", "Transaction", "Details", "Method",
+                  "Date", "Transaction", "Category", "Paid By", "Details", "Method",
                   "Account", "Money In", "Money Out", "Outstanding", "Action",
                 ].map((heading) => (
                   <th key={heading} style={{
@@ -810,6 +856,8 @@ const saveTransaction = async (event) => {
                   <td style={{ padding: 10, fontWeight: 650 }}>
                     {row.title}
                   </td>
+                  <td style={{ padding: 10 }}>{row.category || "—"}</td>
+                  <td style={{ padding: 10 }}>{row.paidBy || "—"}</td>
                   <td style={{ padding: 10 }}>
                     {row.description || "—"}
                     {row.reference && (
@@ -842,7 +890,12 @@ const saveTransaction = async (event) => {
                       : "—"}
                   </td>
                   <td style={{ padding: 10 }}>
-                    {!row.isSale && row.original && (
+                    {!row.isSale && row.isSystemLinked && (
+                      <span style={{ color: "#6b7280", fontSize: 11 }} title="System entry linked to a purchase/bill — it cannot be voided here">
+                        System entry
+                      </span>
+                    )}
+                    {!row.isSale && !row.isSystemLinked && row.original && (
                       <button
                         type="button"
                         onClick={() => voidTransaction(row.original)}
@@ -864,7 +917,7 @@ const saveTransaction = async (event) => {
 
               {allRows.length === 0 && (
                 <tr>
-                  <td colSpan={9} style={{
+                  <td colSpan={11} style={{
                     padding: 24,
                     textAlign: "center",
                     color: "#6b7280",
@@ -884,19 +937,19 @@ const saveTransaction = async (event) => {
 
           {activeTab === "add" && (
             <form onSubmit={saveTransaction} style={{ ...cardStyle, maxWidth: 850 }}>
-              <h3 style={{ marginTop: 0 }}>Record a Transaction</h3>
+              <h3 style={{ marginTop: 0 }}>Expense / Money Entry</h3>
               <p style={{ color: "#6b7280", fontSize: 12 }}>
-                Existing sales are loaded from bills. Do not enter sale collections again here.
+                Record daily expenses here. Sales receipts are recorded automatically from bills — do not enter them again.
               </p>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
                 <div>
-                  <label style={labelStyle}>Transaction Date *</label>
+                  <label style={labelStyle}>Date *</label>
                   <input type="date" required value={form.transactionDate} onChange={(e) => updateForm("transactionDate", e.target.value)} style={inputStyle} />
                 </div>
 
                 <div>
-                  <label style={labelStyle}>Transaction Type *</label>
+                  <label style={labelStyle}>Entry type *</label>
                   <select required value={form.type} onChange={(e) => updateForm("type", e.target.value)} style={inputStyle}>
                     {TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
                   </select>
@@ -907,37 +960,68 @@ const saveTransaction = async (event) => {
                   <input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => updateForm("amount", e.target.value)} placeholder="Enter amount" style={inputStyle} />
                 </div>
 
+                {form.type === "expense" && (
                 <div>
-                  <label style={labelStyle}>Category *</label>
-                  <input required list="expense-categories" value={form.category} onChange={(e) => updateForm("category", e.target.value)} placeholder="e.g. Rent, Packaging" style={inputStyle} />
-                  <datalist id="expense-categories">
-                    {(CATEGORIES[form.type] || []).map((category) => <option key={category} value={category} />)}
-                  </datalist>
-                </div>
-
-                <div>
-                  <label style={labelStyle}>Person / Founder</label>
-                  <select value={form.person} onChange={(e) => updateForm("person", e.target.value)} style={inputStyle}>
-                    {PEOPLE.map((person) => <option key={person} value={person}>{person || "Not specified"}</option>)}
+                  <label style={labelStyle}>Expense category *</label>
+                  <select required value={form.category} onChange={(e) => updateForm("category", e.target.value)} style={inputStyle}>
+                    <option value="">— Select category —</option>
+                    {CATEGORIES.expense.map((category) => <option key={category} value={category}>{category}</option>)}
                   </select>
                 </div>
+                )}
 
+                {["capital_contribution","founder_loan","founder_withdrawal"].includes(form.type) && (
                 <div>
-                  <label style={labelStyle}>Payment Method *</label>
+                  <label style={labelStyle}>Founder *</label>
+                  <select required value={form.person} onChange={(e) => updateForm("person", e.target.value)} style={inputStyle}>
+                    <option value="">— Select Mayank or Krishna —</option>
+                    <option value="Mayank">Mayank</option>
+                    <option value="Krishna">Krishna</option>
+                  </select>
+                </div>
+                )}
+
+                {form.type === "expense" && (
+                <div>
+                  <label style={labelStyle}>Paid by *</label>
+                  <select required value={form.person} onChange={(e) => updateForm("person", e.target.value)} style={inputStyle}>
+                    <option value="">— Select —</option>
+                    <option value="Shared">Outlet (till/bank)</option>
+                    <option value="Mayank">Mayank (paid personally)</option>
+                    <option value="Krishna">Krishna (paid personally)</option>
+                  </select>
+                </div>
+                )}
+
+                {form.type === "expense" && ["Mayank","Krishna"].includes(form.person) && (
+                <div>
+                  <label style={labelStyle}>Payment source</label>
+                  <input disabled value="Paid personally by founder" style={{ ...inputStyle, background: "#f3f4f6" }} />
+                  <small style={{ color: "#6b7280" }}>Outlet cash/bank will not decrease. The amount will be recorded as payable to {form.person}.</small>
+                </div>
+                )}
+                {form.type !== "transfer" && !(form.type === "expense" && ["Mayank","Krishna"].includes(form.person)) && (
+                <div>
+                  <label style={labelStyle}>Payment method *</label>
                   <select required value={form.paymentMethod} onChange={(e) => updateForm("paymentMethod", e.target.value)} style={inputStyle}>
-                    {METHODS.map((method) => <option key={method} value={method}>{method}</option>)}
+                    <option value="">— Select Cash / UPI / Bank —</option>
+                    <option value="Cash">Cash (till)</option>
+                    <option value="UPI">UPI (bank)</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Card">Card (bank)</option>
+                    <option value="Other">Other (bank)</option>
                   </select>
+                  <small style={{ color: "#6b7280" }}>Cash is recorded in the till; all other methods are recorded in the bank account.</small>
                 </div>
-
+                )}
+                {form.type === "transfer" && (
                 <div>
-                  <label style={labelStyle}>Money Account *</label>
+                  <label style={labelStyle}>Transfer from *</label>
                   <select required value={form.account} onChange={(e) => updateForm("account", e.target.value)} style={inputStyle}>
                     {ACCOUNTS.map((account) => <option key={account} value={account}>{account}</option>)}
                   </select>
-                  <small style={{ color: "#6b7280" }}>
-                    Cash payments use Cash. Digital payments use Bank.
-                  </small>
                 </div>
+                )}
 
                 {form.type === "transfer" && (
                   <div>
@@ -951,13 +1035,13 @@ const saveTransaction = async (event) => {
                 )}
 
                 <div>
-                  <label style={labelStyle}>Reference / Bill Number</label>
+                  <label style={labelStyle}>Bill / reference number (optional)</label>
                   <input value={form.reference} onChange={(e) => updateForm("reference", e.target.value)} placeholder="Optional reference" style={inputStyle} />
                 </div>
 
                 <div style={{ gridColumn: "1 / -1" }}>
-                  <label style={labelStyle}>Description / Notes</label>
-                  <textarea rows={3} value={form.description} onChange={(e) => updateForm("description", e.target.value)} placeholder="What was the money used for or received against?" style={{ ...inputStyle, resize: "vertical" }} />
+                  <label style={labelStyle}>Note</label>
+                  <textarea rows={3} value={form.description} onChange={(e) => updateForm("description", e.target.value)} placeholder="For example: shop rent, packing material..." style={{ ...inputStyle, resize: "vertical" }} />
                 </div>
               </div>
 
@@ -968,10 +1052,20 @@ const saveTransaction = async (event) => {
                 {form.type === "inventory_purchase" && "Inventory purchase reduces Cash or Bank. It is not automatically an operating expense."}
                 {form.type === "transfer" && "Transfer money between Cash and Bank. It changes both balances, not profit."}
                 {form.type === "opening_balance" && "Enter the starting balance only once. Do not use this to record new funding."}
-                {form.type === "expense" && "Record genuine business costs such as rent, shipping, packaging or marketing."}
+                {form.type === "expense" && (["Mayank","Krishna"].includes(form.person)
+                  ? `The expense will reduce profit, outlet cash/bank will remain unchanged, and the business will owe this amount to ${form.person} (Founder Payable).`
+                  : "The expense will reduce profit and be paid from outlet cash/bank.")}
                 {!["capital_contribution", "founder_loan", "founder_withdrawal", "inventory_purchase", "transfer", "opening_balance", "expense"].includes(form.type) && "Enter the actual money movement and a clear reference where possible."}
               </div>
 
+              <div style={{ marginTop: 14, fontWeight: 700, color: ["expense","founder_withdrawal","inventory_purchase","supplier_payment","customer_refund","other_outflow"].includes(form.type) ? "#b91c1c" : "#166534" }}>
+                {form.type === "transfer" ? "Cash ↔ Bank transfer (no effect on profit)" :
+                 ["expense","founder_withdrawal","inventory_purchase","supplier_payment","customer_refund","other_outflow"].includes(form.type)
+                   ? (form.type === "expense" && ["Mayank","Krishna"].includes(form.person)
+                       ? `Expense ₹${form.amount || 0} — paid personally by ${form.person}; outlet cash/bank unchanged; payable to ${form.person}`
+                       : `Money OUT — ₹${form.amount || 0} via ${form.paymentMethod || "—"}`)
+                   : `Money IN — ₹${form.amount || 0} via ${form.paymentMethod || "—"}`}
+              </div>
               <button type="submit" disabled={saving} style={{
                 marginTop: 16,
                 padding: "12px 18px",
@@ -982,7 +1076,7 @@ const saveTransaction = async (event) => {
                 fontWeight: 650,
                 cursor: saving ? "wait" : "pointer",
               }}>
-                {saving ? "Saving..." : "Save Transaction"}
+                {saving ? "Saving..." : "Save"}
               </button>
             </form>
           )}
@@ -991,7 +1085,8 @@ const saveTransaction = async (event) => {
             <div style={cardStyle}>
               <h3 style={{ marginTop: 0 }}>Founder Accounts</h3>
               <p style={{ color: "#6b7280", fontSize: 12 }}>
-                Figures reflect the selected date range. Choose All dates for all recorded transactions.
+                Capital, loans, expenses, and withdrawals are shown for the selected date range.
+                Payable is always lifetime: loans + expenses paid personally − withdrawals/repayments.
               </p>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 14 }}>
@@ -1005,6 +1100,17 @@ const saveTransaction = async (event) => {
                     <div style={{ marginBottom: 12 }}>
                       <div style={{ color: "#6b7280", fontSize: 12 }}>Loans to Business</div>
                       <strong>{money(founder.loansGiven)}</strong>
+                    </div>
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ color: "#6b7280", fontSize: 12 }}>Expenses paid personally</div>
+                      <strong>{money(founder.expensesPaidFromPocket)}</strong>
+                    </div>
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ color: "#6b7280", fontSize: 12 }}>Payable by business (Lifetime)</div>
+                      <strong>{money(founder.payableToFounder)}</strong>
+                      <div style={{ color: "#6b7280", fontSize: 11, marginTop: 4 }}>
+                        Loans {money(founder.lifetimeLoansGiven)} + personally paid expenses {money(founder.lifetimeExpensesPaidFromPocket)} − withdrawals {money(founder.lifetimeWithdrawals)}
+                      </div>
                     </div>
                     <div>
                       <div style={{ color: "#6b7280", fontSize: 12 }}>Withdrawals</div>

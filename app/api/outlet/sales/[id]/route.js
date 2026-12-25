@@ -1,11 +1,13 @@
 
 import { NextResponse } from "next/server";
+import { hasOutletAccess } from "../../../../../lib/outlet-auth";
 import mongoose from "mongoose";
 
 import connectDB from "../../../../../lib/db";
 import Sale from "../../../../models/Sale";
 
 export async function GET(request, { params }) {
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     const { id } = await params;
 
@@ -38,7 +40,13 @@ export async function GET(request, { params }) {
       outletAddress: process.env.OUTLET_ADDRESS || "",
     };
 
-    return NextResponse.json({ sale, seller });
+    // Invoice customer-facing hai: cost/profit kabhi bahar nahi.
+    const { profitAtSale, totalCostAtSale, returnedProfitReversed, actualProfitAfterReplenishment, silverReplacementAdjustment, ...safeSale } = sale;
+    safeSale.items = (sale.items || []).map((item) => {
+      const { actualAcquisitionCost, calculatedSourceCost, replacementCostAtSale, packagingCostAtSale, costAtSale, profitAtSale: _p, silverReplacementAdjustment: _s, actualProfitAfterReplenishment: _a, ...safeItem } = item;
+      return safeItem;
+    });
+    return NextResponse.json({ sale: safeSale, seller });
   } catch (error) {
     console.error("Invoice retrieval error:", error);
 
