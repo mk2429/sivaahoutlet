@@ -590,14 +590,29 @@ function InvoiceContent() {
             </div>
             {sale.exchangeDetails.mode === "lifetime_exchange" && (
               <div>
-                Making: {money(sale.exchangeDetails.makingTotal)}{" "}
-                (Craftsmanship {money(sale.exchangeDetails.craftsmanship || 0)} +
-                Rhodium Plating {money(sale.exchangeDetails.plating || 0)}) ·
-                Balance silver:{" "}
-                {Number(sale.exchangeDetails.balanceGrams || 0).toFixed(3)}g × ₹
-                {sale.exchangeDetails.silverRate} ={" "}
-                {money(sale.exchangeDetails.balanceSilverValue)} · GST alag se
-                bill me shamil hai.
+                Naya item: {money(sale.exchangeDetails.newItemPrice || sale.netAmount)}{" "}
+                · Purana silver minus:{" "}
+                {Number(sale.exchangeDetails.creditGrams || 0).toFixed(3)}g × ₹
+                {sale.exchangeDetails.silverRate} = −{" "}
+                {money(sale.exchangeDetails.creditValue)}
+                {Number(sale.exchangeDetails.walletCreditValue || 0) > 0
+                  ? ` · Wallet credit minus: − ${money(sale.exchangeDetails.walletCreditValue)}`
+                  : ""}{" "}
+                · Customer dega:{" "}
+                {money(
+                  Math.max(
+                    0,
+                    Number(sale.exchangeDetails.newItemPrice || sale.netAmount) -
+                      Number(sale.exchangeDetails.creditValue || 0) -
+                      Number(sale.exchangeDetails.walletCreditValue || 0)
+                  )
+                )}
+              </div>
+            )}
+            {Number(sale.exchangeDetails.surplusRupees || 0) > 0 && (
+              <div>
+                Bacha paisa {money(sale.exchangeDetails.surplusRupees)} wallet
+                rupees me carry forward hai (cash me nahi milega).
               </div>
             )}
             {Number(sale.exchangeDetails.walletGramsCredited || 0) > 0 && (
@@ -618,9 +633,9 @@ function InvoiceContent() {
           <p style={{ fontSize: "11px", lineHeight: 1.6 }}>
             7 din ke andar bina pehna hua item original bill ke saath badla ja
             sakta hai. Uske baad exchange par purane item ke pure silver ka
-            credit milta hai (925 par 92.5% — 10g par 9.25g); naye item ki
-            poori making + balance silver ki keemat aaj ke rate par + GST
-            lagega. Exchange credit cash me nahi milta aur transfer nahi hota;
+            pure silver ki keemat aaj ke rate par naye item ki keemat me se
+            minus hoti hai (925 par 92.5% — 10g par 9.25g). Exchange credit
+            cash me nahi milta aur transfer nahi hota;
             bacha credit agli khareed me chalega. Exchange final hai, reverse
             nahi hota. Poori policy: sivaah.in/offline-policies
           </p>

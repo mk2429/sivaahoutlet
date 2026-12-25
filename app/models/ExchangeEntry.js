@@ -3,7 +3,8 @@ import mongoose from "mongoose";
 // Har exchange ka permanent record (policy: sivaah.in/offline-policies).
 // Cash buyback nahi hota. Modes:
 // - seven_day: 7 din ke andar bina pehna item, full bill value credit
-// - lifetime_exchange: pure silver credit grams, making + balance silver
+// - lifetime_exchange: purane pure silver ki value (credit grams x rate)
+//   naye item ki poori keemat me se minus, bacha wallet rupees me
 // - credit_only: purana item jama, credit grams wallet me carry forward
 // Exchange reverse nahi hota, isliye cancelled status nahi hai.
 const ExchangeEntrySchema = new mongoose.Schema(
@@ -80,6 +81,10 @@ const ExchangeEntrySchema = new mongoose.Schema(
     makingTotal: { type: Number, default: 0, min: 0 },
     balanceGrams: { type: Number, default: 0, min: 0 },
     balanceSilverValue: { type: Number, default: 0, min: 0 },
+    // Paise-minus hisaab snapshot
+    newItemPrice: { type: Number, default: 0, min: 0 },
+    walletCreditValue: { type: Number, default: 0, min: 0 },
+    surplusRupees: { type: Number, default: 0, min: 0 },
     payableExGst: { type: Number, default: 0, min: 0 },
     gstAmount: { type: Number, default: 0, min: 0 },
     payableByCustomer: { type: Number, default: 0, min: 0 },

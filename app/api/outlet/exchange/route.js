@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import { hasOutletAccess } from "@/lib/outlet-auth";
 import { monthLockError } from "@/lib/month-lock";
-import { calculatePiecePricing, calculateSellingBreakdown, decodeBatchId, PACKAGING_COST } from "@/lib/pricing";
+import { calculatePiecePricing, decodeBatchId, PACKAGING_COST } from "@/lib/pricing";
 import {
   calculateCreditGrams,
   calculateLifetimeExchange,
@@ -22,10 +22,14 @@ import ExchangeEntry from "@/app/models/ExchangeEntry";
 // Admin me sirf history hai (/admin/exchange), action wahan nahi hota.
 // Exchange policy (sivaah.in/offline-policies):
 // - Cash buyback NAHI, deduction % NAHI.
-// - Credit = pure silver grams (925 par 92.5%), stones/non-silver minus.
-// - Customer: naye item ke full weight ki making + balance silver
-//   (naya weight − credit grams) aaj ke rate par + GST.
-// - Bacha credit wallet grams me carry forward, cash/transfer nahi.
+// - Credit grams = pure silver (925 par 92.5%), stones/non-silver minus.
+// - Mayank ka niyam: paise minus. Purane silver ki value
+//   (credit grams x aaj ka system rate) naye item ki poori keemat
+//   (GST sahit) me se minus. Customer wahi bacha paisa deta hai.
+// - Bacha paisa wallet rupees me carry forward, cash/transfer nahi.
+// - Rate ek hi hai: system rate GST-sahit hai (₹152/g photo me).
+//   Selling breakup me silver GST-bina dikhta hai (152/1.03=147.57,
+//   4.5g=₹664) — rate alag nahi, sirf GST alag nikala hai.
 // - Sirf Sivaah ka 925, original invoice zaroori, reasonable condition,
 //   discount ke saath combine nahi, exchange reverse nahi hota.
 
@@ -322,15 +326,9 @@ export async function POST(request) {
         currentSilverRate: silverRate,
       });
       if (pricing.sp == null) return error("Naye item ki keemat nahi bani.");
-      // Making = selling-price breakup ke components
-      // (Craftsmanship + Rhodium Plating). Batch labour cost
-      // (andar ka kharcha) customer se nahi lagta, salesperson
-      // ko dikhta bhi nahi. Salesperson making badal nahi sakta.
-      const breakup = calculateSellingBreakdown({
-        price: pricing.sp,
-        weight: Number(piece.weight),
-        silverRateInclusive: silverRate,
-      });
+      // Naye item ki poori selling price (GST sahit) — purana silver
+      // isi me se paise me minus hoga. Batch labour cost andar ka
+      // hisaab hai, salesperson ko nahi dikhta.
       newPieceInfo = {
         product,
         piece,
@@ -341,26 +339,19 @@ export async function POST(request) {
         costAtSale: pricing.cpToday,
         actualAcquisitionCost: piece.actualAcquisitionCost ?? null,
         calculatedSourceCost: piece.calculatedSourceCost ?? pricing.cpSource,
-        craftsmanship: breakup.craftsmanship,
-        plating: breakup.plating,
-        sellingMakingTotal: breakup.totalMaking,
       };
 
       if (mode === "lifetime_exchange") {
         calc = calculateLifetimeExchange({
           creditGrams,
           walletGramsUsed,
-          newItemWeight: newPieceInfo.weight,
-          makingTotal: newPieceInfo.sellingMakingTotal,
-          craftsmanship: newPieceInfo.craftsmanship,
-          plating: newPieceInfo.plating,
+          newItemPrice: newPieceInfo.listPrice,
           silverRate,
-          gstRate: Number(process.env.GST_RATE || 3),
         });
         payable = Math.round(calc.payableByCustomer);
-        walletGramsCredited = calc.surplusGrams;
-        if (walletGramsCredited > 0 && !customer) {
-          return error("Bacha credit wallet me jayega — customer chuno.");
+        walletRupeesCredited = Math.round(calc.surplusRupees);
+        if (walletRupeesCredited > 0 && !customer) {
+          return error("Bacha paisa wallet rupees me jayega — customer chuno.");
         }
       } else {
         // seven_day: full bill value credit, surplus wallet rupees me
@@ -427,7 +418,7 @@ export async function POST(request) {
         await oldSaleDoc.save({ session });
       }
 
-      // B. Customer wallet: grams debit/credit, rupees surplus (7-day)
+      // B. Customer wallet: purane gram credit debit, bacha paisa wallet rupees me
       if (customer && (walletGramsUsed > 0 || walletGramsCredited > 0 || walletRupeesCredited > 0)) {
         const custDoc = await Customer.findById(customer._id).session(session);
         let gramsBalance = round3(Number(custDoc.exchangeCreditGrams) || 0);
@@ -463,21 +454,20 @@ export async function POST(request) {
             type: "credit",
             amount: walletRupeesCredited,
             balanceAfter: bal,
-            reason: `7-day exchange surplus ${entryNumber}`,
+            reason: `Exchange surplus ${entryNumber} (bacha paisa wallet rupees me)`,
             billNumber: entryNumber,
           });
         }
         await custDoc.save({ session });
       }
 
-      // C. Naya item: Sale bill.
-      // Lifetime: bill amount = selling making (craftsmanship+plating)
-      // + balance silver + GST (customer jo deta hai).
-      // Profit = selling making − asal labour − packaging
-      // (balance silver ka paisa silver ki laagat se kat jata hai,
-      //  credit silver inventory me aa gaya hai).
-      // Seven-day: bill amount = naye item ki keemat, full credit minus,
-      // purana profit reverse.
+      // C. Naya item: Sale bill poori keemat (GST sahit) ka banta hai,
+      // purana silver replacementCredit me minus dikhta hai — bilkul
+      // normal replace bill jaisa. Cash sirf amountPaid ginata hai,
+      // baaki due balance me. Profit andar ka hisaab: sales GST-bina
+      // − replacement cost (aaj ke rate par silver + labour + packaging).
+      // Purana silver creditValue par inventory me in hota hai (neeche D).
+      // Seven-day: full credit minus, purana profit reverse.
       if (newPieceInfo) {
         const upd = await Product.updateOne(
           {
@@ -501,16 +491,10 @@ export async function POST(request) {
         let netAmount, taxableValue, totalTax, profitAtSale, itemCostForReport;
         let returnedProfitReversed = 0;
         if (mode === "lifetime_exchange") {
-          taxableValue = calc.payableExGst;
-          totalTax = calc.gstAmount;
-          netAmount = Math.round(calc.payableByCustomer);
-          // Asal laagat jo is bill par padti hai: labour + packaging +
-          // balance silver (credit silver purane item se aa gaya)
-          itemCostForReport = round2(
-            newPieceInfo.weight * newPieceInfo.batch.labourPerGram +
-              PACKAGING_COST +
-              calc.balanceSilverValue
-          );
+          netAmount = Math.round(newPieceInfo.listPrice);
+          taxableValue = round2(netAmount / (1 + gstRate / 100));
+          totalTax = round2(netAmount - taxableValue);
+          itemCostForReport = newPieceInfo.costAtSale;
           profitAtSale = round2(taxableValue - itemCostForReport);
         } else {
           netAmount = Math.round(newPieceInfo.finalPrice);
@@ -552,17 +536,14 @@ export async function POST(request) {
                   batchId: newPieceInfo.piece.batchId,
                   hsnCode: "7113",
                   weight: newPieceInfo.weight,
-                  listPrice:
-                    mode === "lifetime_exchange"
-                      ? netAmount
-                      : newPieceInfo.listPrice,
+                  listPrice: newPieceInfo.listPrice,
                   discountAmount:
                     mode === "lifetime_exchange"
                       ? 0
                       : round2(newPieceInfo.listPrice - newPieceInfo.finalPrice),
                   finalPrice:
                     mode === "lifetime_exchange"
-                      ? netAmount
+                      ? newPieceInfo.listPrice
                       : newPieceInfo.finalPrice,
                   actualAcquisitionCost: newPieceInfo.actualAcquisitionCost,
                   calculatedSourceCost: newPieceInfo.calculatedSourceCost,
@@ -592,12 +573,12 @@ export async function POST(request) {
               ],
               replacementCredit:
                 mode === "seven_day" ? fullCredit : Math.round(creditValue),
-              walletUsed: 0,
-              walletCredited: walletRupeesCredited,
-              grossAmount:
+              walletUsed:
                 mode === "lifetime_exchange"
-                  ? netAmount
-                  : newPieceInfo.listPrice,
+                  ? Math.round(calc.walletCreditValue)
+                  : 0,
+              walletCredited: walletRupeesCredited,
+              grossAmount: newPieceInfo.listPrice,
               discountAmount:
                 mode === "lifetime_exchange"
                   ? 0
@@ -650,11 +631,10 @@ export async function POST(request) {
                 walletGramsUsed,
                 walletGramsCredited,
                 silverRate,
-                craftsmanship: calc?.craftsmanship || 0,
-                plating: calc?.plating || 0,
-                makingTotal: calc?.makingTotal || 0,
-                balanceGrams: calc?.balanceGrams || 0,
-                balanceSilverValue: calc?.balanceSilverValue || 0,
+                newItemPrice: calc?.newItemPrice || 0,
+                creditValue: mode === "lifetime_exchange" ? creditValue : 0,
+                walletCreditValue: calc?.walletCreditValue || 0,
+                surplusRupees: calc?.surplusRupees || 0,
               },
               status: "completed",
             },
@@ -753,13 +733,17 @@ export async function POST(request) {
             newBillNumber: savedSale?.billNumber || "",
             newItemName: newPieceInfo?.product?.name || "",
             newItemWeight: newPieceInfo?.weight || 0,
-            craftsmanship: calc?.craftsmanship || 0,
-            plating: calc?.plating || 0,
-            makingTotal: calc?.makingTotal || 0,
-            balanceGrams: calc?.balanceGrams || 0,
-            balanceSilverValue: calc?.balanceSilverValue || 0,
-            payableExGst: calc?.payableExGst || 0,
-            gstAmount: calc?.gstAmount || 0,
+            newItemPrice: calc?.newItemPrice || 0,
+            walletCreditValue: calc?.walletCreditValue || 0,
+            surplusRupees: calc?.surplusRupees || 0,
+            payableExGst:
+              mode === "lifetime_exchange"
+                ? round2(calc.newItemPrice / (1 + gstRate / 100))
+                : 0,
+            gstAmount:
+              mode === "lifetime_exchange"
+                ? round2(calc.newItemPrice - calc.newItemPrice / (1 + gstRate / 100))
+                : 0,
             payableByCustomer: payable,
             amountPaidByCustomer: amountPaid,
             paymentMethod,
@@ -779,7 +763,7 @@ export async function POST(request) {
         sale: savedSale
           ? { id: String(savedSale._id), billNumber: savedSale.billNumber }
           : null,
-        message: `Exchange ho gaya. Bill ${savedSale?.billNumber}. Customer se ₹${amountPaid.toLocaleString("en-IN")} liya${walletGramsCredited > 0 ? `, bacha ${walletGramsCredited}g credit wallet me gaya` : ""}${walletRupeesCredited > 0 ? `, bacha ₹${walletRupeesCredited.toLocaleString("en-IN")} wallet me gaya` : ""}.`,
+        message: `Exchange ho gaya. Bill ${savedSale?.billNumber}. Customer se ₹${amountPaid.toLocaleString("en-IN")} liya${walletRupeesCredited > 0 ? `, bacha ₹${walletRupeesCredited.toLocaleString("en-IN")} wallet rupees me gaya` : ""}.`,
       },
       { status: 201 }
     );

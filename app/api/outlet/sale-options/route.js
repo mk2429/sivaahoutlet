@@ -14,7 +14,6 @@ import Discount from "../../../models/Discount";
 import {
   decodeBatchId,
   calculatePiecePricing,
-  calculateSellingBreakdown,
 } from "../../../../lib/pricing";
 
 export async function GET() {
@@ -58,15 +57,8 @@ export async function GET() {
 
         if (!listPrice) continue;
 
-        // Exchange making = selling breakup ke components
-        // (Craftsmanship + Rhodium Plating). Batch labour cost
-        // salesperson ko kabhi nahi bhejte.
-        const breakup = calculateSellingBreakdown({
-          price: listPrice,
-          weight,
-          silverRateInclusive: silverRate,
-        });
-
+        // Exchange me sirf listPrice chahiye (purana silver paise me
+        // minus hota hai). Batch labour cost salesperson ko kabhi nahi.
         pieces.push({
           productId: String(product._id),
           pieceId: String(piece._id),
@@ -77,9 +69,6 @@ export async function GET() {
           batchId: piece.batchId,
           weight,
           listPrice,
-          sellingMakingTotal: breakup.totalMaking,
-          craftsmanship: breakup.craftsmanship,
-          plating: breakup.plating,
         });
       }
     }

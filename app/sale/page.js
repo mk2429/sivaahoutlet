@@ -417,10 +417,11 @@ export default function SaleDashboard() {
       ? Math.min(customerWalletBalance, afterReplacement)
       : 0;
 
-  // ---- Purana silver exchange hisaab (policy: sivaah.in/offline-policies)
-  // Credit = (weight − stone weight) x 92.5% pure silver grams.
-  // Customer deta hai: naye item ki poori making + balance silver
-  // (naya weight − credit) aaj ke rate par + GST. Discount combine nahi.
+  // ---- Purana silver exchange hisaab (Mayank ka niyam: paise minus)
+  // Credit grams = (tola weight − stone weight) x 92.5%.
+  // Purane silver ki value = credit grams x aaj ka system rate.
+  // Customer dega = naye item ki poori keemat (GST sahit) − woh value.
+  // Bacha paisa wallet rupees me. Discount combine nahi.
   const isLifetime = exchangeMode === "lifetime";
   const billWeight = Number(selectedOld?.weight || 0);
   // Toota item: tola hua asal weight haath se daal sakte hain.
@@ -446,12 +447,7 @@ export default function SaleDashboard() {
       ? calculateLifetimeExchange({
           creditGrams: oldCreditGrams,
           walletGramsUsed,
-          newItemWeight: Number(newPieceForExchange.weight || 0),
-          // Selling breakup wali making (Craftsmanship + Plating),
-          // batch labour cost nahi.
-          makingTotal: Number(newPieceForExchange.sellingMakingTotal || 0),
-          craftsmanship: Number(newPieceForExchange.craftsmanship || 0),
-          plating: Number(newPieceForExchange.plating || 0),
+          newItemPrice: Number(newPieceForExchange.listPrice || 0),
           silverRate,
         })
       : null;
@@ -567,7 +563,7 @@ export default function SaleDashboard() {
   }
 
   async function submitExchange() {
-    // lifetime_exchange — API bill, wallet surplus grams, returned
+    // lifetime_exchange — API bill, wallet surplus rupees, returned
     // stock, ledger sab sambhalta hai.
     const oldError = validateOldItem();
     if (oldError) {
@@ -583,7 +579,7 @@ export default function SaleDashboard() {
         setError("Hisaab nahi bana — silver rate / purana weight check karo.");
         return;
       }
-      if (exchangeCalc.surplusGrams > 0 && !customerId) {
+      if (exchangeCalc.surplusRupees > 0 && !customerId) {
         setError("Bacha credit wallet me jayega — customer chuno.");
         return;
       }
@@ -1355,9 +1351,9 @@ export default function SaleDashboard() {
                 >
                   <div style={{ fontSize: "11px", color: "#6b7280" }}>
                     Bike hue maal me se purana piece wapis hoga — kitna bhi
-                    purana bill chalega. Silver minus hoga (92.5% pure credit
-                    — 10g par 9.25g), customer sirf naye item ki making +
-                    balance silver + GST dega. Naya item upar se 1 piece
+                    purana bill chalega. Purane silver ki keemat aaj ke rate
+                    par naye item ki keemat me se minus hogi (92.5% pure
+                    silver — 10g par 9.25g). Naya item upar se 1 piece
                     chuno. Discount nahi lagega. Aaj ka rate:{" "}
                     {silverRate ? `₹${silverRate}/g` : "set nahi hai"}
                   </div>
@@ -1572,22 +1568,26 @@ export default function SaleDashboard() {
                       <div style={{ marginTop: "6px", display: "grid", gap: "2px" }}>
                         <span>
                           Naya item: {newPieceForExchange.name}{" "}
-                          {Number(newPieceForExchange.weight).toFixed(3)} g
+                          {Number(newPieceForExchange.weight).toFixed(3)} g —{" "}
+                          {money(exchangeCalc.newItemPrice)}
                         </span>
-                        <span>
-                          Making (Craftsmanship {money(exchangeCalc.craftsmanship)} +
-                          Rhodium Plating {money(exchangeCalc.plating)}):{" "}
-                          {money(exchangeCalc.makingTotal)}
+                        <span style={{ color: "#065f46" }}>
+                          Purana silver minus: {oldCreditGrams.toFixed(3)} g
+                          pure × ₹{silverRate} = −{" "}
+                          {money(exchangeCalc.creditValue)}
                         </span>
-                        <span>
-                          Balance silver {exchangeCalc.balanceGrams.toFixed(3)} g
-                          × ₹{silverRate}: {money(exchangeCalc.balanceSilverValue)}
-                        </span>
-                        <span>GST: {money(exchangeCalc.gstAmount)}</span>
-                        {exchangeCalc.surplusGrams > 0 && (
+                        {exchangeCalc.walletCreditValue > 0 && (
                           <span style={{ color: "#065f46" }}>
-                            Bacha credit {exchangeCalc.surplusGrams.toFixed(3)} g
-                            wallet me jayega
+                            Wallet credit minus:{" "}
+                            {exchangeCalc.walletGramsUsed.toFixed(3)} g × ₹
+                            {silverRate} = −{" "}
+                            {money(exchangeCalc.walletCreditValue)}
+                          </span>
+                        )}
+                        {exchangeCalc.surplusRupees > 0 && (
+                          <span style={{ color: "#065f46" }}>
+                            Bacha paisa {money(exchangeCalc.surplusRupees)}{" "}
+                            wallet rupees me jayega (cash nahi milega)
                           </span>
                         )}
                         <strong>
@@ -1666,29 +1666,37 @@ export default function SaleDashboard() {
 
           {isLifetime && (
             <div className="sale-totals">
-              <div>
-                <span>Purana silver credit</span>
-                <strong>{oldCreditGrams.toFixed(3)} g</strong>
-              </div>
-              {isLifetime && exchangeCalc && (
+              {exchangeCalc ? (
                 <>
                   <div>
+                    <span>Naya item</span>
+                    <strong>{money(exchangeCalc.newItemPrice)}</strong>
+                  </div>
+                  <div style={{ color: "#065f46" }}>
                     <span>
-                      Making (Craftsmanship + Plating)
+                      Purana silver minus ({oldCreditGrams.toFixed(3)} g × ₹
+                      {silverRate})
                     </span>
-                    <strong>{money(exchangeCalc.makingTotal)}</strong>
+                    <strong>− {money(exchangeCalc.creditValue)}</strong>
                   </div>
-                  <div>
-                    <span>
-                      Balance silver ({exchangeCalc.balanceGrams.toFixed(3)} g)
-                    </span>
-                    <strong>{money(exchangeCalc.balanceSilverValue)}</strong>
-                  </div>
-                  <div>
-                    <span>GST</span>
-                    <strong>{money(exchangeCalc.gstAmount)}</strong>
-                  </div>
+                  {exchangeCalc.walletCreditValue > 0 && (
+                    <div style={{ color: "#065f46" }}>
+                      <span>Wallet credit minus</span>
+                      <strong>− {money(exchangeCalc.walletCreditValue)}</strong>
+                    </div>
+                  )}
+                  {exchangeCalc.surplusRupees > 0 && (
+                    <div style={{ color: "#065f46" }}>
+                      <span>Bacha paisa wallet rupees me</span>
+                      <strong>+ {money(exchangeCalc.surplusRupees)}</strong>
+                    </div>
+                  )}
                 </>
+              ) : (
+                <div>
+                  <span>Purana silver credit</span>
+                  <strong>{oldCreditGrams.toFixed(3)} g</strong>
+                </div>
               )}
               <div className="sale-grand-total">
                 <span>Payable Now</span>

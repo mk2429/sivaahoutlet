@@ -98,9 +98,14 @@ export default function ExchangeHistoryPage() {
                 Naya: {e.newItemName} {grams(e.newItemWeight)} · bill{" "}
                 {e.newBillNumber} · customer ne diya{" "}
                 {money(e.amountPaidByCustomer)}
-                {e.walletGramsCredited > 0
-                  ? ` · bacha credit ${grams(e.walletGramsCredited)} wallet me`
+                {e.newItemPrice > 0
+                  ? ` · naya ${money(e.newItemPrice)} − purana silver ${grams(e.creditGrams)} × ₹${e.silverRate} = − ${money(e.creditValue)}`
                   : ""}
+                {e.surplusRupees > 0
+                  ? ` · bacha ${money(e.surplusRupees)} wallet rupees me`
+                  : e.walletGramsCredited > 0
+                    ? ` · bacha credit ${grams(e.walletGramsCredited)} wallet me`
+                    : ""}
               </div>
             )}
             {e.mode === "credit_only" && (

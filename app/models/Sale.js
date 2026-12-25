@@ -269,6 +269,11 @@ const SaleSchema = new mongoose.Schema(
       makingTotal: { type: Number, default: 0 },
       balanceGrams: { type: Number, default: 0 },
       balanceSilverValue: { type: Number, default: 0 },
+      // Paise-minus hisaab (25 Dec 2026 se): naya price − purana silver value
+      newItemPrice: { type: Number, default: 0 },
+      creditValue: { type: Number, default: 0 },
+      walletCreditValue: { type: Number, default: 0 },
+      surplusRupees: { type: Number, default: 0 },
     },
 
     refundAmount: { type: Number, default: 0, min: 0 },
