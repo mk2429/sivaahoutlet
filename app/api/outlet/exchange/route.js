@@ -89,6 +89,8 @@ export async function GET(request) {
           { billNumber: regex },
           { "customerSnapshot.name": regex },
           { "customerSnapshot.whatsappNumber": regex },
+          { "items.sku": regex },
+          { "items.name": regex },
         ],
       })
         .sort({ createdAt: -1 })
@@ -129,8 +131,8 @@ export async function POST(request) {
   try {
     const body = await request.json();
     const mode = body.mode;
-    if (!["seven_day", "lifetime_exchange", "credit_only"].includes(mode)) {
-      return error("Mode chuno: 7-day exchange, lifetime exchange ya credit jama.");
+    if (!["seven_day", "lifetime_exchange"].includes(mode)) {
+      return error("Mode chuno: 7-day replace ya purana silver exchange. Credit jama ab nahi hota.");
     }
     const paymentMethod = ["Cash", "UPI", "Card", "Bank Transfer", "Other"].includes(
       body.paymentMethod
@@ -159,7 +161,12 @@ export async function POST(request) {
     let oldSku = "";
     let oldWeight = 0;
     let fullCredit = 0;
-    const oldSource = body.oldSource === "manual" ? "manual" : "bill";
+    // Purana item sirf bike hue maal me se aayega (sold piece select),
+    // manual entry nahi hai.
+    const oldSource = "bill";
+    if (body.oldSource === "manual") {
+      return error("Manual entry band hai — purana item bike hue pieces ki list se chuno.");
+    }
     const nonSilverWeight = Math.max(0, Number(body.nonSilverWeight) || 0);
     const oldPurity = Number(body.purity) || 92.5;
     if (oldPurity <= 0 || oldPurity > 100) {
@@ -184,6 +191,17 @@ export async function POST(request) {
       if (oldItem.isReplaced) {
         return error("Ye item pehle hi exchange ho chuka hai.");
       }
+      // Piece asal me abhi sold hona chahiye — returned/exchanged piece
+      // dobara wapis nahi hoga.
+      const oldProduct = await Product.findById(oldItem.productId)
+        .select("pieces._id pieces.status")
+        .lean();
+      const oldPiece = (oldProduct?.pieces || []).find(
+        (piece) => String(piece._id) === String(oldItem.pieceId)
+      );
+      if (!oldPiece || oldPiece.status !== "sold") {
+        return error("Ye piece pehle hi wapis/exchange ho chuka hai — dobara exchange nahi hoga.");
+      }
       oldName = oldItem.name;
       oldSku = oldItem.sku || "";
       oldWeight = Number(oldItem.weight || 0);
@@ -207,19 +225,6 @@ export async function POST(request) {
         if (body.unusedConfirmed !== true) {
           return error("7-day exchange ke liye confirm karo ki item bina pehna hua hai.");
         }
-      }
-    } else {
-      // Manual = bill system me nahi hai, lekin original invoice zaroori hai
-      if (mode === "seven_day") {
-        return error("7-day exchange sirf system bill wale item par hota hai.");
-      }
-      if (!String(body.manualBillNumber || "").trim() || body.invoiceVerified !== true) {
-        return error("Original invoice number daalo aur verify confirm karo — bina invoice exchange nahi hota.");
-      }
-      oldName = String(body.manualName || "").trim() || "Purana Sivaah silver item";
-      oldWeight = Number(body.manualWeight);
-      if (!Number.isFinite(oldWeight) || oldWeight <= 0) {
-        return error("Purane item ka weight (gram) daalo.");
       }
     }
     if (!Number.isFinite(oldWeight) || oldWeight <= 0) {
@@ -252,9 +257,6 @@ export async function POST(request) {
       String(body.customerPhone || "").trim() ||
       oldSale?.customerSnapshot?.whatsappNumber ||
       "";
-    if (mode === "credit_only" && !customer) {
-      return error("Credit jama karne ke liye customer chuno — credit usi ke wallet me jayega.");
-    }
 
     // Wallet grams istemal (pehle ka bacha credit)
     let walletGramsUsed = 0;
@@ -268,7 +270,7 @@ export async function POST(request) {
     let payable = 0;
     let walletGramsCredited = 0;
     let walletRupeesCredited = 0;
-    if (mode !== "credit_only") {
+    {
       const { productId, pieceId } = body.newPiece || {};
       if (
         !mongoose.Types.ObjectId.isValid(productId) ||
@@ -329,8 +331,6 @@ export async function POST(request) {
           return error("Bacha credit wallet me jayega — customer chuno.");
         }
       }
-    } else {
-      walletGramsCredited = creditGrams;
     }
 
     const amountPaid =
@@ -383,37 +383,6 @@ export async function POST(request) {
         target.replacedAt = now;
         target.replacedInBillNumber = entryNumber;
         await oldSaleDoc.save({ session });
-      } else {
-        let exchProduct = await Product.findOne({ sku: "EXCHANGE-SILVER" }).session(session);
-        if (!exchProduct) {
-          exchProduct = new Product({
-            sku: "EXCHANGE-SILVER",
-            name: "Purana Silver (Exchange Stock)",
-            category: "Exchange Stock",
-            material: "925 Silver",
-            active: true,
-            pieces: [],
-          });
-        }
-        const batchId =
-          `${String(now.getDate()).padStart(2, "0")}${String(now.getMonth() + 1).padStart(2, "0")}${now.getFullYear()}` +
-          `${String(Math.min(999, Math.round(silverRate))).padStart(3, "0")}000`;
-        exchProduct.pieces.push({
-          weight: oldWeight,
-          status: "returned",
-          receivedAt: now,
-          batchId,
-          actualAcquisitionCost: creditValue,
-          calculatedSourceCost: creditValue,
-          acquisitionSilverRate: silverRate,
-          acquisitionLabourPerGram: 0,
-          acquisitionDate: now,
-          supplier: "Customer (exchange)",
-          purchaseReference: entryNumber,
-        });
-        await exchProduct.save({ session });
-        exchangeStockProductId = exchProduct._id;
-        exchangeStockPieceId = exchProduct.pieces[exchProduct.pieces.length - 1]._id;
       }
 
       // B. Customer wallet: grams debit/credit, rupees surplus (7-day)
@@ -439,10 +408,7 @@ export async function POST(request) {
             type: "credit",
             grams: walletGramsCredited,
             balanceAfter: gramsBalance,
-            reason:
-              mode === "credit_only"
-                ? `Purana item jama ${entryNumber}`
-                : `Exchange ${entryNumber} ka bacha credit`,
+            reason: `Exchange ${entryNumber} ka bacha credit`,
             entryNumber,
           });
         }
@@ -563,23 +529,20 @@ export async function POST(request) {
                   profitAtSale: round2(taxableValue - itemCostForReport),
                 },
               ],
-              replacedItems:
-                oldSource === "bill"
-                  ? [
-                      {
-                        originalSaleId: oldSale._id,
-                        originalBillNumber: oldSale.billNumber,
-                        productId: oldItem.productId,
-                        pieceId: oldItem.pieceId,
-                        name: oldName,
-                        sku: oldSku,
-                        batchId: oldItem.batchId || "",
-                        weight: oldWeight,
-                        creditAmount:
-                          mode === "seven_day" ? fullCredit : Math.round(creditValue),
-                      },
-                    ]
-                  : [],
+              replacedItems: [
+                {
+                  originalSaleId: oldSale._id,
+                  originalBillNumber: oldSale.billNumber,
+                  productId: oldItem.productId,
+                  pieceId: oldItem.pieceId,
+                  name: oldName,
+                  sku: oldSku,
+                  batchId: oldItem.batchId || "",
+                  weight: oldWeight,
+                  creditAmount:
+                    mode === "seven_day" ? fullCredit : Math.round(creditValue),
+                },
+              ],
               replacementCredit:
                 mode === "seven_day" ? fullCredit : Math.round(creditValue),
               walletUsed: 0,
@@ -710,9 +673,8 @@ export async function POST(request) {
             customerPhone,
             oldItemSource: oldSource,
             originalSaleId: oldSale?._id || null,
-            originalBillNumber:
-              oldSale?.billNumber || String(body.manualBillNumber || "").trim(),
-            invoiceVerified: oldSource === "bill" ? true : body.invoiceVerified === true,
+            originalBillNumber: oldSale?.billNumber || "",
+            invoiceVerified: true,
             conditionConfirmed: true,
             oldProductId: oldItem?.productId || null,
             oldPieceId: oldItem?.pieceId || null,
@@ -760,10 +722,7 @@ export async function POST(request) {
         sale: savedSale
           ? { id: String(savedSale._id), billNumber: savedSale.billNumber }
           : null,
-        message:
-          mode === "credit_only"
-            ? `Credit jama ho gaya: ${creditGrams}g pure silver ${customerName} ke wallet me. Cash nahi milega, agli khareed me chalega.`
-            : `Exchange ho gaya. Bill ${savedSale?.billNumber}. Customer se ₹${amountPaid.toLocaleString("en-IN")} liya${walletGramsCredited > 0 ? `, bacha ${walletGramsCredited}g credit wallet me gaya` : ""}${walletRupeesCredited > 0 ? `, bacha ₹${walletRupeesCredited.toLocaleString("en-IN")} wallet me gaya` : ""}.`,
+        message: `Exchange ho gaya. Bill ${savedSale?.billNumber}. Customer se ₹${amountPaid.toLocaleString("en-IN")} liya${walletGramsCredited > 0 ? `, bacha ${walletGramsCredited}g credit wallet me gaya` : ""}${walletRupeesCredited > 0 ? `, bacha ₹${walletRupeesCredited.toLocaleString("en-IN")} wallet me gaya` : ""}.`,
       },
       { status: 201 }
     );

@@ -111,20 +111,16 @@ export default function SaleDashboard() {
   // Customer wallet toggle
   const [useWallet, setUseWallet] = useState(false);
 
-  // Exchange: 7-day replace (existing) / purana silver lifetime / credit jama
+  // Exchange: 7-day replace (existing) / purana silver lifetime.
+  // Dono me purana item bike hue pieces ki list se hi chuna jata hai.
   const [exchangeMode, setExchangeMode] = useState("seven");
   const [silverRate, setSilverRate] = useState(0);
-  const [oldSource, setOldSource] = useState("bill");
+  const [oldModalOpen, setOldModalOpen] = useState(false);
   const [oldSearch, setOldSearch] = useState("");
   const [oldResults, setOldResults] = useState([]);
   const [oldSearching, setOldSearching] = useState(false);
+  const [oldSearched, setOldSearched] = useState(false);
   const [selectedOld, setSelectedOld] = useState(null);
-  const [manualOld, setManualOld] = useState({
-    name: "",
-    weight: "",
-    billNumber: "",
-    invoiceVerified: false,
-  });
   const [nonSilverWeight, setNonSilverWeight] = useState("0");
   const [oldPurity, setOldPurity] = useState("92.5");
   const [conditionConfirmed, setConditionConfirmed] = useState(false);
@@ -425,11 +421,7 @@ export default function SaleDashboard() {
   // Customer deta hai: naye item ki poori making + balance silver
   // (naya weight − credit) aaj ke rate par + GST. Discount combine nahi.
   const isLifetime = exchangeMode === "lifetime";
-  const isCreditOnly = exchangeMode === "credit";
-  const oldWeight =
-    oldSource === "bill"
-      ? Number(selectedOld?.weight || 0)
-      : Number(manualOld.weight || 0);
+  const oldWeight = Number(selectedOld?.weight || 0);
   const { creditGrams: oldCreditGrams } = calculateCreditGrams({
     weight: oldWeight,
     nonSilverWeight: Number(nonSilverWeight || 0),
@@ -455,9 +447,7 @@ export default function SaleDashboard() {
       : null;
 
   // Final cash/UPI payable at counter
-  const finalPayable = isCreditOnly
-    ? 0
-    : isLifetime
+  const finalPayable = isLifetime
     ? Math.round(exchangeCalc?.payableByCustomer || 0)
     : Math.max(0, afterReplacement - walletApplied);
 
@@ -500,17 +490,15 @@ export default function SaleDashboard() {
     setSelectedReplacements((prev) => prev.filter((r) => r.key !== key));
   }
 
-  async function searchOldItems() {
-    const q = oldSearch.trim();
-    if (q.length < 2) {
-      setError("Purana bill dhundhne ke liye bill number / naam / mobile daalo.");
-      return;
-    }
+  async function searchOldItems(queryOverride) {
+    // Wahi sold-items list jo 7-Day Replace use karta hai, bas yahan
+    // 7 din ki limit nahi hai — kitna bhi purana bika piece milega.
+    const q = (queryOverride ?? oldSearch).trim();
     setOldSearching(true);
     setError("");
     try {
       const res = await fetch(
-        `/api/outlet/exchange?q=${encodeURIComponent(q)}`,
+        `/api/outlet/replaceable-items?scope=all&q=${encodeURIComponent(q)}`,
         { cache: "no-store" }
       );
       if (res.status === 401) {
@@ -519,27 +507,30 @@ export default function SaleDashboard() {
       }
       const json = await res.json();
       if (!res.ok || !json.success)
-        throw new Error(json.error || "Purana bill nahi mila.");
-      setOldResults(json.oldItems || []);
-      if (Number(json.silverRate) > 0) setSilverRate(Number(json.silverRate));
-      if (!json.oldItems?.length)
-        setError("Is naam/bill se koi purana item nahi mila. Manual entry use karo (original invoice zaroori).");
+        throw new Error(json.error || "Bika hua item nahi mila.");
+      setOldResults(json.items || []);
+      setOldSearched(true);
     } catch (err) {
-      setError(err.message || "Purana bill search nahi hua.");
+      setError(err.message || "Purana item search nahi hua.");
     } finally {
       setOldSearching(false);
     }
   }
 
+  function selectOldItem(item) {
+    setSelectedOld(item);
+    setOldModalOpen(false);
+    setOldSearch("");
+    setOldResults([]);
+    setOldSearched(false);
+    // Bill wala customer hi default rahe, agar pehle se koi chuna nahi hai
+    if (!customerId && item.customerId) setCustomerId(item.customerId);
+  }
+
   function oldItemPayload() {
     return {
-      oldSource,
       saleId: selectedOld?.saleId || null,
       pieceId: selectedOld?.pieceId || null,
-      manualName: manualOld.name,
-      manualWeight: manualOld.weight,
-      manualBillNumber: manualOld.billNumber,
-      invoiceVerified: manualOld.invoiceVerified,
       nonSilverWeight: Number(nonSilverWeight || 0),
       purity: Number(oldPurity || 92.5),
       conditionConfirmed,
@@ -547,14 +538,8 @@ export default function SaleDashboard() {
   }
 
   function validateOldItem() {
-    if (oldSource === "bill" && !selectedOld)
-      return "Purana item bill se chuno, ya manual entry karo.";
-    if (oldSource === "manual") {
-      if (!manualOld.billNumber.trim() || !manualOld.invoiceVerified)
-        return "Original invoice number daalo aur 'invoice dekh liya' tick karo — bina invoice exchange nahi hota.";
-      if (!(Number(manualOld.weight) > 0))
-        return "Purane item ka weight (gram) daalo.";
-    }
+    if (!selectedOld)
+      return "Purana item bike hue pieces ki list se chuno (⇄ Purana Item button).";
     if (Number(nonSilverWeight || 0) >= oldWeight && oldWeight > 0)
       return "Stone/non-silver weight kul weight se kam hona chahiye.";
     if (!conditionConfirmed)
@@ -563,7 +548,7 @@ export default function SaleDashboard() {
   }
 
   async function submitExchange() {
-    // lifetime_exchange / credit_only — API bill, wallet grams, returned
+    // lifetime_exchange — API bill, wallet surplus grams, returned
     // stock, ledger sab sambhalta hai.
     const oldError = validateOldItem();
     if (oldError) {
@@ -592,7 +577,7 @@ export default function SaleDashboard() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mode: isCreditOnly ? "credit_only" : "lifetime_exchange",
+          mode: "lifetime_exchange",
           customerId: customerId || null,
           ...oldItemPayload(),
           useWalletGrams,
@@ -603,7 +588,7 @@ export default function SaleDashboard() {
               }
             : null,
           paymentMethod: singlePaymentMethod,
-          amountPaid: isCreditOnly ? 0 : amountPaid,
+          amountPaid,
           salespersonName,
         }),
       });
@@ -618,13 +603,7 @@ export default function SaleDashboard() {
         window.location.href = `/sale/invoice/${encodeURIComponent(json.sale.id)}`;
         return;
       }
-      // Credit jama: bill nahi banta, yahin message + fresh data
-      setExchangeMessage(json.message || "Credit jama ho gaya.");
-      setSelectedOld(null);
-      setOldResults([]);
-      setOldSearch("");
-      setManualOld({ name: "", weight: "", billNumber: "", invoiceVerified: false });
-      setConditionConfirmed(false);
+      setExchangeMessage(json.message || "Exchange ho gaya.");
       setSaving(false);
       loadOptions();
     } catch (err) {
@@ -762,7 +741,7 @@ export default function SaleDashboard() {
       window.alert("Please select a salesperson.");
       return;
     }
-    if (isLifetime || isCreditOnly) {
+    if (isLifetime) {
       await submitExchange();
       return;
     }
@@ -1198,7 +1177,6 @@ export default function SaleDashboard() {
               {[
                 ["seven", "7-Day Replace"],
                 ["lifetime", "Purana Silver Exchange"],
-                ["credit", "Credit Jama"],
               ].map(([mode, label]) => (
                 <button
                   key={mode}
@@ -1344,175 +1322,101 @@ export default function SaleDashboard() {
               </>
             )}
 
-            {(isLifetime || isCreditOnly) && (
+            {isLifetime && (
               <div style={{ marginTop: "10px", fontSize: "12px" }}>
-                <div style={{ color: "#6b7280" }}>
-                  {isLifetime
-                    ? "Purana Sivaah silver minus hoga (92.5% pure credit — 10g par 9.25g). Customer sirf naye item ki making + balance silver + GST dega. Naya item upar se 1 piece chuno. Discount nahi lagega."
-                    : "Purana item jama karo, pure silver credit (92.5%) customer ke wallet me jayega. Cash nahi milega, agli khareed me chalega."}{" "}
-                  Aaj ka rate: {silverRate ? `₹${silverRate}/g` : "set nahi hai"}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                  }}
+                >
+                  <div style={{ fontSize: "11px", color: "#6b7280" }}>
+                    Bike hue maal me se purana piece wapis hoga — kitna bhi
+                    purana bill chalega. Silver minus hoga (92.5% pure credit
+                    — 10g par 9.25g), customer sirf naye item ki making +
+                    balance silver + GST dega. Naya item upar se 1 piece
+                    chuno. Discount nahi lagega. Aaj ka rate:{" "}
+                    {silverRate ? `₹${silverRate}/g` : "set nahi hai"}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOldSearch("");
+                      setOldResults([]);
+                      setOldSearched(false);
+                      setOldModalOpen(true);
+                      searchOldItems("");
+                    }}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #111827",
+                      background: "#111827",
+                      color: "#fff",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    ⇄ Purana Item
+                  </button>
                 </div>
 
-                <div style={{ display: "flex", gap: "6px", marginTop: "10px" }}>
-                  {[
-                    ["bill", "Bill se dhundho"],
-                    ["manual", "Manual (invoice dekh kar)"],
-                  ].map(([src, label]) => (
-                    <button
-                      key={src}
-                      type="button"
-                      onClick={() => setOldSource(src)}
-                      style={{
-                        padding: "5px 10px",
-                        borderRadius: "999px",
-                        border: "1px solid #9ca3af",
-                        background: oldSource === src ? "#374151" : "#fff",
-                        color: oldSource === src ? "#fff" : "#374151",
-                        fontSize: "12px",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {oldSource === "bill" ? (
-                  <>
-                    <div style={{ display: "flex", gap: "6px", marginTop: "8px" }}>
-                      <input
-                        className="sale-search"
-                        style={{ flex: 1 }}
-                        value={oldSearch}
-                        onChange={(e) => setOldSearch(e.target.value)}
-                        placeholder="Purana bill no. / naam / mobile (kitna bhi purana)…"
-                      />
-                      <button
-                        type="button"
-                        onClick={searchOldItems}
-                        disabled={oldSearching}
+                {selectedOld && (
+                  <div
+                    style={{
+                      marginTop: "10px",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      background: "#fff",
+                      border: "1px solid #e5e7eb",
+                      fontSize: "12px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    <div>
+                      <strong>{selectedOld.name}</strong>
+                      <div style={{ color: "#6b7280" }}>
+                        Bill: {selectedOld.billNumber} ·{" "}
+                        {Number(selectedOld.weight).toFixed(3)} g ·{" "}
+                        {selectedOld.customerName}
+                      </div>
+                      <span
                         style={{
-                          padding: "6px 12px",
-                          borderRadius: "8px",
-                          border: "1px solid #111827",
-                          background: "#111827",
-                          color: "#fff",
-                          fontSize: "12px",
+                          display: "inline-block",
+                          marginTop: "3px",
+                          fontSize: "10px",
                           fontWeight: 600,
-                          cursor: "pointer",
+                          color: "#065f46",
+                          background: "#ecfdf5",
+                          padding: "1px 6px",
+                          borderRadius: "4px",
                         }}
                       >
-                        {oldSearching ? "…" : "Search"}
-                      </button>
+                        ✓ Wapis hoga — credit {oldCreditGrams.toFixed(3)} g
+                        pure silver
+                      </span>
                     </div>
-                    {oldResults.length > 0 && (
-                      <div
-                        style={{
-                          marginTop: "8px",
-                          display: "grid",
-                          gap: "6px",
-                          maxHeight: "220px",
-                          overflowY: "auto",
-                        }}
-                      >
-                        {oldResults.map((item) => {
-                          const active =
-                            selectedOld?.saleId === item.saleId &&
-                            selectedOld?.pieceId === item.pieceId;
-                          return (
-                            <button
-                              key={`${item.saleId}:${item.pieceId}`}
-                              type="button"
-                              onClick={() => setSelectedOld(item)}
-                              style={{
-                                textAlign: "left",
-                                padding: "8px 10px",
-                                borderRadius: "8px",
-                                border: active
-                                  ? "2px solid #065f46"
-                                  : "1px solid #e5e7eb",
-                                background: active ? "#ecfdf5" : "#fff",
-                                cursor: "pointer",
-                                fontSize: "12px",
-                              }}
-                            >
-                              <strong>{item.name}</strong> ·{" "}
-                              {Number(item.weight).toFixed(3)} g
-                              <div style={{ color: "#6b7280" }}>
-                                Bill {item.billNumber} ·{" "}
-                                {new Date(item.saleDate).toLocaleDateString(
-                                  "en-IN"
-                                )}{" "}
-                                · {item.customerName}
-                                {item.customerPhone
-                                  ? ` (${item.customerPhone})`
-                                  : ""}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {selectedOld && (
-                      <div style={{ marginTop: "8px", color: "#065f46" }}>
-                        ✓ Purana item: <strong>{selectedOld.name}</strong>{" "}
-                        {Number(selectedOld.weight).toFixed(3)} g (bill{" "}
-                        {selectedOld.billNumber})
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
-                    <input
-                      className="sale-search"
-                      value={manualOld.name}
-                      onChange={(e) =>
-                        setManualOld({ ...manualOld, name: e.target.value })
-                      }
-                      placeholder="Purane item ka naam (jaise Ring, Chain)"
-                    />
-                    <input
-                      className="sale-search"
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={manualOld.weight}
-                      onChange={(e) =>
-                        setManualOld({ ...manualOld, weight: e.target.value })
-                      }
-                      placeholder="Weight gram me (taul kar)"
-                    />
-                    <input
-                      className="sale-search"
-                      value={manualOld.billNumber}
-                      onChange={(e) =>
-                        setManualOld({
-                          ...manualOld,
-                          billNumber: e.target.value,
-                        })
-                      }
-                      placeholder="Original invoice number *"
-                    />
-                    <label
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOld(null)}
                       style={{
-                        display: "flex",
-                        gap: "6px",
-                        alignItems: "center",
+                        background: "none",
+                        border: "none",
+                        color: "#dc2626",
+                        fontSize: "11px",
+                        cursor: "pointer",
+                        padding: 0,
                       }}
                     >
-                      <input
-                        type="checkbox"
-                        checked={manualOld.invoiceVerified}
-                        onChange={(e) =>
-                          setManualOld({
-                            ...manualOld,
-                            invoiceVerified: e.target.checked,
-                          })
-                        }
-                      />
-                      Maine original invoice dekh liya hai *
-                    </label>
+                      Remove
+                    </button>
                   </div>
                 )}
 
@@ -1582,13 +1486,7 @@ export default function SaleDashboard() {
                         {oldCreditGrams.toFixed(3)} g pure silver
                       </strong>
                     </div>
-                    {isCreditOnly && (
-                      <div style={{ marginTop: "4px", color: "#6b7280" }}>
-                        Ye credit customer ke wallet me jama hoga. Cash nahi
-                        milega.
-                      </div>
-                    )}
-                    {isLifetime && !newPieceForExchange && (
+                    {!newPieceForExchange && (
                       <div style={{ marginTop: "4px", color: "#b91c1c" }}>
                         Upar Available Jewellery se naya item 1 piece chuno.
                       </div>
@@ -1621,7 +1519,7 @@ export default function SaleDashboard() {
                   </div>
                 )}
 
-                {isLifetime && customerCreditGrams > 0 && (
+                {customerCreditGrams > 0 && (
                   <label
                     style={{
                       display: "flex",
@@ -1687,7 +1585,7 @@ export default function SaleDashboard() {
             </>
           )}
 
-          {(isLifetime || isCreditOnly) && (
+          {isLifetime && (
             <div className="sale-totals">
               <div>
                 <span>Purana silver credit</span>
@@ -1712,7 +1610,7 @@ export default function SaleDashboard() {
                 </>
               )}
               <div className="sale-grand-total">
-                <span>{isCreditOnly ? "Customer dega" : "Payable Now"}</span>
+                <span>Payable Now</span>
                 <strong>{money(finalPayable)}</strong>
               </div>
             </div>
@@ -1964,8 +1862,6 @@ export default function SaleDashboard() {
           >
             {saving
               ? "Save ho raha hai…"
-              : isCreditOnly
-              ? "Credit Jama Karo"
               : isLifetime
               ? "Exchange Complete Karo & Bill Kholo"
               : "Complete Sale & Open Invoice"}
@@ -2078,6 +1974,157 @@ export default function SaleDashboard() {
                       <button
                         type="button"
                         onClick={() => addReplacementItem(item)}
+                        style={{
+                          marginTop: "4px",
+                          padding: "5px 12px",
+                          borderRadius: "8px",
+                          border: "none",
+                          background: "#111827",
+                          color: "#fff",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Select
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* MODAL: BIKE HUE PIECES ME SE PURANA ITEM (KITNA BHI PURANA) */}
+      {oldModalOpen && (
+        <div
+          className="sale-customer-modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setOldModalOpen(false);
+            }
+          }}
+        >
+          <section
+            className="sale-customer-modal"
+            style={{ maxWidth: "600px", width: "95%" }}
+          >
+            <div className="sale-customer-modal-header">
+              <div>
+                <span>PURANA SILVER EXCHANGE</span>
+                <h2>Bika Hua Piece Chuno</h2>
+                <p>
+                  Bill #, SKU, item naam, customer naam ya mobile se dhundho.
+                  Kitna bhi purana bill chalega. Jo piece pehle wapis ho
+                  chuka hai woh nahi dikhega.
+                </p>
+              </div>
+
+              <button type="button" onClick={() => setOldModalOpen(false)}>
+                ×
+              </button>
+            </div>
+
+            <div style={{ marginTop: "12px", display: "flex", gap: "6px" }}>
+              <input
+                autoFocus
+                className="sale-search"
+                style={{ flex: 1 }}
+                value={oldSearch}
+                onChange={(e) => setOldSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    searchOldItems();
+                  }
+                }}
+                placeholder="e.g. SV/2026-27/000012, Ring, SKU, Rahul, 98765…"
+              />
+              <button
+                type="button"
+                onClick={() => searchOldItems()}
+                disabled={oldSearching}
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #111827",
+                  background: "#111827",
+                  color: "#fff",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {oldSearching ? "…" : "Search"}
+              </button>
+            </div>
+
+            <div
+              style={{
+                marginTop: "12px",
+                maxHeight: "360px",
+                overflowY: "auto",
+                display: "grid",
+                gap: "8px",
+              }}
+            >
+              {oldSearching ? (
+                <p className="sale-empty">Dhundh raha hai…</p>
+              ) : oldResults.length === 0 ? (
+                <p className="sale-empty">
+                  {oldSearched
+                    ? "Is search se koi bika hua piece nahi mila. Bill number / mobile check karo."
+                    : "Search karo ya list load hone do."}
+                </p>
+              ) : (
+                oldResults.map((item) => (
+                  <div
+                    key={item.key}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "12px",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      border: "1px solid #e5e7eb",
+                      background: "#fff",
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ display: "block", fontSize: "14px" }}>
+                        {item.name}
+                      </strong>
+                      <small style={{ color: "#4b5563", display: "block" }}>
+                        Bill: <b>{item.billNumber}</b> ·{" "}
+                        {new Date(item.saleDate).toLocaleDateString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        })}{" "}
+                        · Weight: <b>{item.weight.toFixed(3)} g</b>
+                      </small>
+                      <small style={{ color: "#6b7280", display: "block" }}>
+                        SKU: {item.sku || "N/A"} · Buyer: {item.customerName}
+                        {item.customerPhone ? ` (${item.customerPhone})` : ""}
+                      </small>
+                    </div>
+
+                    <div style={{ textAlign: "right" }}>
+                      <strong
+                        style={{
+                          display: "block",
+                          color: "#065f46",
+                          fontSize: "14px",
+                        }}
+                      >
+                        Credit: {(item.weight * 0.925).toFixed(3)} g
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => selectOldItem(item)}
                         style={{
                           marginTop: "4px",
                           padding: "5px 12px",
