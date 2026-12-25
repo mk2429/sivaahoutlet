@@ -260,15 +260,29 @@ export async function PATCH(request) {
       );
     }
 
-    record.verified = true;
-    record.verifiedBy = "Admin";
-    record.verifiedAt = new Date();
-    record.verificationNotes = [
+    const verificationNotes = [
       record.verificationNotes,
       `Verification confirmation: ${String(body.confirmation).trim()}`,
-    ].filter(Boolean).join("\n");
+    ].filter(Boolean).join("\n").slice(0, 2000);
 
-    await record.save();
+    const updated = await OutletOpeningBalance.findOneAndUpdate(
+      { _id: record._id, verified: false },
+      {
+        $set: {
+          verified: true,
+          verifiedBy: "Admin",
+          verifiedAt: new Date(),
+          verificationNotes,
+        },
+      },
+      { new: true, runValidators: true }
+    );
+
+    if (!updated) {
+      return error("Opening balances could not be verified. Reload and try again.", 409);
+    }
+
+    Object.assign(record, updated.toObject());
 
     return NextResponse.json({
       success: true,
@@ -277,6 +291,9 @@ export async function PATCH(request) {
     });
   } catch (err) {
     console.error("Opening balance PATCH error:", err);
+    if (err.name === "ValidationError") {
+      return error(err.message, 400);
+    }
     return error("Unable to verify opening balances", 500);
   }
 }

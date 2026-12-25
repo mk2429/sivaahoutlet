@@ -215,9 +215,17 @@ export default function OpeningBalances() {
   }
 
   async function verifyBalances() {
-    if (!window.confirm(
-      "Verify these opening balances? Make sure the cash, bank, liabilities, founder balances and physical silver have been checked."
-    )) return;
+    // No window.confirm here: browsers/automation can silently dismiss it,
+    // which left the record in Draft with no error shown. The typed
+    // confirmation message below is the explicit confirmation.
+    if (!confirmation.trim()) {
+      setError("Enter a confirmation message to verify these balances.");
+      return;
+    }
+    if (!form.silverCountVerified) {
+      setError("Confirm the physical silver count before verifying opening balances.");
+      return;
+    }
 
     setBusy(true);
     setError("");
