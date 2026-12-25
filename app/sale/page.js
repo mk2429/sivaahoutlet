@@ -446,13 +446,26 @@ export default function SaleDashboard() {
           creditGrams: oldCreditGrams,
           walletGramsUsed,
           newItemPrice: Number(newPieceForExchange.listPrice || 0),
+          discountAmount: discountTotal,
           silverRate,
         })
       : null;
 
+  const walletRupeesApplied =
+    isLifetime && useWallet && exchangeCalc
+      ? Math.min(
+          customerWalletBalance,
+          Math.round(exchangeCalc.payableByCustomer || 0)
+        )
+      : 0;
+
   // Final cash/UPI payable at counter
   const finalPayable = isLifetime
-    ? Math.round(exchangeCalc?.payableByCustomer || 0)
+    ? Math.max(
+        0,
+        Math.round(exchangeCalc?.payableByCustomer || 0) -
+          walletRupeesApplied
+      )
     : Math.max(0, afterReplacement - walletApplied);
 
   const amountPaid = splitPayment
@@ -559,7 +572,7 @@ export default function SaleDashboard() {
     return "";
   }
 
-  async function submitExchange() {
+  async function submitExchange(paymentSummary, paymentMethod) {
     // The exchange API handles billing, wallet credit, returned stock and ledger.
     const oldError = validateOldItem();
     if (oldError) {
@@ -592,13 +605,16 @@ export default function SaleDashboard() {
           customerId: customerId || null,
           ...oldItemPayload(),
           useWalletGrams,
+          useWallet,
+          discountId: discountId || null,
           newPiece: newPieceForExchange
             ? {
                 productId: newPieceForExchange.productId,
                 pieceId: newPieceForExchange.pieceId,
               }
             : null,
-          paymentMethod: singlePaymentMethod,
+          paymentMethod,
+          paymentSummary,
           amountPaid,
           salespersonName,
         }),
@@ -752,11 +768,7 @@ export default function SaleDashboard() {
       window.alert("Please select a salesperson.");
       return;
     }
-    if (isLifetime) {
-      await submitExchange();
-      return;
-    }
-    if (!selectedPieces.length) {
+    if (!isLifetime && !selectedPieces.length) {
       setError("Select at least one jewellery piece.");
       return;
     }
@@ -812,6 +824,11 @@ export default function SaleDashboard() {
       distinctMethods.length > 1
         ? "Split"
         : distinctMethods[0] || singlePaymentMethod || "Cash";
+
+    if (isLifetime) {
+      await submitExchange(paymentSummary, paymentMethod);
+      return;
+    }
 
     setSaving(true);
 
@@ -1191,10 +1208,8 @@ export default function SaleDashboard() {
                   type="button"
                   onClick={() => {
                     setExchangeMode(mode);
-                    setSplitPayment(false);
                     setError("");
                     setExchangeMessage("");
-                    if (mode !== "seven") setDiscountId("");
                   }}
                   style={{
                     padding: "6px 10px",
@@ -1503,8 +1518,6 @@ export default function SaleDashboard() {
             value={discountId}
             onChange={(event) => setDiscountId(event.target.value)}
             className="sale-discount-select"
-            disabled={isLifetime}
-            title={isLifetime ? "Discounts cannot be combined with Old Silver Exchange" : undefined}
           >
             <option value="">No discount</option>
 
@@ -1533,8 +1546,20 @@ export default function SaleDashboard() {
               {exchangeCalc ? (
                 <>
                   <div>
-                    <span>New Item</span>
-                    <strong>{money(exchangeCalc.newItemPrice)}</strong>
+                    <span>Pieces</span>
+                    <strong>{selectedPieces.length}</strong>
+                  </div>
+                  <div>
+                    <span>Total weight</span>
+                    <strong>{totalWeight.toFixed(3)} g</strong>
+                  </div>
+                  <div>
+                    <span>Subtotal</span>
+                    <strong>{money(exchangeCalc.subtotal)}</strong>
+                  </div>
+                  <div>
+                    <span>Discount</span>
+                    <strong>− {money(exchangeCalc.discountAmount)}</strong>
                   </div>
                   <div style={{ color: "#065f46" }}>
                     <span>Less: Old Item Value</span>
@@ -1546,6 +1571,12 @@ export default function SaleDashboard() {
                       <strong>− {money(exchangeCalc.walletCreditValue)}</strong>
                     </div>
                   )}
+                  {walletRupeesApplied > 0 && (
+                    <div style={{ color: "#065f46" }}>
+                      <span>Less: Wallet Redeemed</span>
+                      <strong>− {money(walletRupeesApplied)}</strong>
+                    </div>
+                  )}
                   {exchangeCalc.surplusRupees > 0 && (
                     <div style={{ color: "#065f46" }}>
                       <span>Wallet Credit</span>
@@ -1554,7 +1585,11 @@ export default function SaleDashboard() {
                   )}
                 </>
               ) : (
-                <div><span>Less: Old Item Value</span><strong>− {money(oldCreditGrams * silverRate)}</strong></div>
+                <>
+                  <div><span>Subtotal</span><strong>{money(gross)}</strong></div>
+                  <div><span>Discount</span><strong>− {money(discountTotal)}</strong></div>
+                  <div><span>Less: Old Item Value</span><strong>− {money(oldCreditGrams * silverRate)}</strong></div>
+                </>
               )}
               <div className="sale-grand-total">
                 <span>Payable Now</span>
@@ -1692,7 +1727,7 @@ export default function SaleDashboard() {
                 className="sale-amount-readonly"
               />
 
-              {exchangeMode === "seven" && finalPayable > 0 && (
+              {finalPayable > 0 && (
                 <button
                   type="button"
                   className="sale-add-payment"

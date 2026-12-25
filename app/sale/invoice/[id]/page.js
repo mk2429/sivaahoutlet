@@ -590,13 +590,19 @@ function InvoiceContent() {
             </div>
             {sale.exchangeDetails.mode === "lifetime_exchange" && (
               <div>
-                Naya item: {money(sale.exchangeDetails.newItemPrice || sale.netAmount)}{" "}
+                Subtotal: {money(sale.exchangeDetails.subtotal || sale.grossAmount || sale.netAmount)}
+                {Number(sale.exchangeDetails.discountAmount || 0) > 0
+                  ? ` · Discount: − ${money(sale.exchangeDetails.discountAmount)}`
+                  : ""}{" "}
                 · Purana silver minus:{" "}
                 {Number(sale.exchangeDetails.creditGrams || 0).toFixed(3)}g × ₹
                 {sale.exchangeDetails.silverRate} = −{" "}
                 {money(sale.exchangeDetails.creditValue)}
                 {Number(sale.exchangeDetails.walletCreditValue || 0) > 0
                   ? ` · Wallet credit minus: − ${money(sale.exchangeDetails.walletCreditValue)}`
+                  : ""}
+                {Number(sale.exchangeDetails.walletRupeesUsed || 0) > 0
+                  ? ` · Wallet redeemed: − ${money(sale.exchangeDetails.walletRupeesUsed)}`
                   : ""}{" "}
                 · Customer dega:{" "}
                 {money(
@@ -604,7 +610,8 @@ function InvoiceContent() {
                     0,
                     Number(sale.exchangeDetails.newItemPrice || sale.netAmount) -
                       Number(sale.exchangeDetails.creditValue || 0) -
-                      Number(sale.exchangeDetails.walletCreditValue || 0)
+                      Number(sale.exchangeDetails.walletCreditValue || 0) -
+                      Number(sale.exchangeDetails.walletRupeesUsed || 0)
                   )
                 )}
               </div>

@@ -82,6 +82,15 @@ const ExchangeEntrySchema = new mongoose.Schema(
     balanceGrams: { type: Number, default: 0, min: 0 },
     balanceSilverValue: { type: Number, default: 0, min: 0 },
     // Paise-minus hisaab snapshot
+    subtotal: { type: Number, default: 0, min: 0 },
+    discountId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Discount",
+      default: null,
+    },
+    discountName: { type: String, default: "" },
+    discountAmount: { type: Number, default: 0, min: 0 },
+    walletRupeesUsed: { type: Number, default: 0, min: 0 },
     newItemPrice: { type: Number, default: 0, min: 0 },
     walletCreditValue: { type: Number, default: 0, min: 0 },
     surplusRupees: { type: Number, default: 0, min: 0 },
@@ -91,8 +100,22 @@ const ExchangeEntrySchema = new mongoose.Schema(
     amountPaidByCustomer: { type: Number, default: 0, min: 0 },
     paymentMethod: {
       type: String,
-      enum: ["Cash", "UPI", "Card", "Bank Transfer", "Other"],
+      enum: ["Cash", "UPI", "Card", "Bank Transfer", "Other", "Split"],
       default: "Cash",
+    },
+    paymentSummary: {
+      type: [
+        {
+          method: {
+            type: String,
+            enum: ["Cash", "UPI", "Card", "Bank Transfer", "Other"],
+            required: true,
+          },
+          amount: { type: Number, required: true, min: 0 },
+          _id: false,
+        },
+      ],
+      default: [],
     },
     salespersonName: { type: String, default: "" },
     note: { type: String, default: "", trim: true, maxlength: 500 },
