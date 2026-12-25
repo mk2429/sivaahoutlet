@@ -21,6 +21,7 @@ const sections = [
   ["Sales & Bills", "Quick inline view of outlet invoices and returns."],
   ["Salespersons", "Add names, mobile numbers and addresses; view their bills."],
   ["Products & Inventory", "Catalogue, stock receipts and stock movements."],
+  ["Stock Check Sheet", "Physical ginati: har piece dekho, tick karo, missing/kharab mark karo.", "/admin/stock-check"],
   ["Pricing Inventory", "View piece-wise costs, selling prices and margins."],
   ["Opening Balances", "Set up and verify the starting financial position."],
   ["Monthly Closing", "Review monthly financial snapshots and closing history."],

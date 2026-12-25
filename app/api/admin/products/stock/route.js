@@ -11,6 +11,7 @@ import OutletTransaction from "@/app/models/OutletTransaction";
 
 import { verifyAdminToken } from "@/lib/admin-auth";
 import { decodeBatchId } from "@/lib/pricing";
+import { monthLockError } from "@/lib/month-lock";
 
 const ERP_URL = "https://sivaaherp.vercel.app/api/products/all";
 
@@ -244,6 +245,10 @@ export async function POST(request) {
       purchase.purchaseDate,
       receivedAt
     );
+
+    // Month-lock: band mahine ki purchase date se stock nahi chadhega.
+    const lockError = await monthLockError(purchaseDate);
+    if (lockError) return errorResponse(lockError, 409);
 
     const preparedGroups = [];
 

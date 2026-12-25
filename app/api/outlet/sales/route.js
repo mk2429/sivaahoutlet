@@ -8,6 +8,7 @@ import Discount from "../../../models/Discount";
 import Sale from "../../../models/Sale";
 import InvoiceCounter from "../../../models/InvoiceCounter";
 import JewelleryLedger from "../../../models/JewelleryLedger";
+import { monthLockError } from "../../../../lib/month-lock";
 
 import {
   PACKAGING_COST,
@@ -86,6 +87,10 @@ export async function POST(request) {
     }
 
     await connectDB();
+
+    // Month-lock: sale date is today; if this month is already closed, reject.
+    const lockError = await monthLockError(new Date());
+    if (lockError) return error(lockError, 409);
 
     const db = mongoose.connection.db;
 

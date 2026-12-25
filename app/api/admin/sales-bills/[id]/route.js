@@ -10,6 +10,7 @@ import Sale from "../../../../models/Sale";
 import Product from "../../../../models/Product";
 import JewelleryLedger from "../../../../models/JewelleryLedger";
 import SilverMatch from "../../../../models/SilverMatch";
+import { monthLockError } from "../../../../../lib/month-lock";
 
 async function isAdmin() {
     try {
@@ -81,6 +82,11 @@ export async function DELETE(request, { params }) {
             if (sale.status !== "completed") {
                 throw new Error("BILL_ALREADY_CANCELLED");
             }
+
+            // Month-lock: band mahine ka bill cancel nahi hoga;
+            // correction current khule mahine me karo.
+            const lockError = await monthLockError(sale.createdAt, { session });
+            if (lockError) throw new Error(`MONTH_LOCKED:${lockError}`);
 
             const items = sale.items || [];
 
@@ -220,6 +226,13 @@ export async function DELETE(request, { params }) {
             STOCK_UPDATE_FAILED: ["Stock update failed. No changes were saved.", 409],
             PRODUCT_NOT_FOUND: ["Product not found. No changes were saved.", 409],
         };
+
+        if (error.message.startsWith("MONTH_LOCKED:")) {
+            return NextResponse.json(
+                { error: error.message.slice("MONTH_LOCKED:".length) },
+                { status: 409 }
+            );
+        }
 
         if (error.message.startsWith("STOCK_NOT_AVAILABLE:")) {
             return NextResponse.json(

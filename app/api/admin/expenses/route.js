@@ -5,6 +5,7 @@ import connectDB from "../../../../lib/db";
 import { verifyAdminToken } from "../../../../lib/admin-auth";
 import OutletTransaction from "../../../models/OutletTransaction";
 import Sale from "../../../models/Sale";
+import { monthLockError } from "../../../../lib/month-lock";
 
 const BOOKS_START_DATE = new Date("2026-10-27T00:00:00.000+05:30");
 
@@ -573,6 +574,7 @@ export async function POST(request) {
       );
     }
 
+
     const safeIdempotencyKey =
       String(idempotencyKey || "").trim();
 
@@ -595,6 +597,12 @@ export async function POST(request) {
         });
       }
     }
+
+// Month-lock: backdated entry in a closed month is rejected.
+    // (opening_balance type bhi yahi se aata hai — band mahine ki date
+    // se opening entry bhi nahi chalegi; opening-balances route alag hai.)
+    const lockError = await monthLockError(parsedTransactionDate);
+    if (lockError) return errorResponse(lockError, 409);
 
     if (!String(category || "").trim()) {
       return errorResponse("Category is required");
@@ -736,6 +744,13 @@ export async function DELETE(request) {
         409
       );
     }
+
+    // Month-lock: band mahine ki entry void nahi hogi; correction
+    // current khule mahine me karo.
+    const lockError = await monthLockError(
+      current.transactionDate || current.createdAt
+    );
+    if (lockError) return errorResponse(lockError, 409);
 
     current.isVoided = true;
     current.voidReason = reason;
