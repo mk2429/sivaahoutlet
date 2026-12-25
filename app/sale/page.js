@@ -111,8 +111,8 @@ export default function SaleDashboard() {
   // Customer wallet toggle
   const [useWallet, setUseWallet] = useState(false);
 
-  // Exchange: 7-day replace (existing) / purana silver lifetime.
-  // Dono me purana item bike hue pieces ki list se hi chuna jata hai.
+  // Exchange: 7-day replace / lifetime old silver exchange.
+  // Both select the old item from sold pieces.
   const [exchangeMode, setExchangeMode] = useState("seven");
   const [silverRate, setSilverRate] = useState(0);
   const [oldModalOpen, setOldModalOpen] = useState(false);
@@ -417,19 +417,17 @@ export default function SaleDashboard() {
       ? Math.min(customerWalletBalance, afterReplacement)
       : 0;
 
-  // ---- Purana silver exchange hisaab (Mayank ka niyam: paise minus)
-  // Credit grams = (tola weight − stone weight) x 92.5%.
-  // Purane silver ki value = credit grams x aaj ka system rate.
-  // Customer dega = naye item ki poori keemat (GST sahit) − woh value.
-  // Bacha paisa wallet rupees me. Discount combine nahi.
+  // Old silver exchange: credit grams = (actual weight - stone weight) x 92.5%.
+  // Old item value = credit grams x today's system rate (GST inclusive).
+  // Payable = new item price (GST inclusive) - old item value.
   const isLifetime = exchangeMode === "lifetime";
   const billWeight = Number(selectedOld?.weight || 0);
-  // Toota item: tola hua asal weight haath se daal sakte hain.
-  // Credit asal weight par banta hai, bill weight par nahi.
+  // Broken items: actual weighed weight can be entered.
+  // Credit is based on actual weight, not bill weight.
   const oldWeight =
     actualWeight === "" ? billWeight : Number(actualWeight || 0);
   const weightDiff = Math.round((billWeight - oldWeight) * 1000) / 1000;
-  // Sirf 925 — purity fixed 92.5, koi purity box nahi.
+  // 925 only - purity fixed at 92.5%.
   const { creditGrams: oldCreditGrams } = calculateCreditGrams({
     weight: oldWeight,
     nonSilverWeight: Number(nonSilverWeight || 0),
@@ -497,8 +495,7 @@ export default function SaleDashboard() {
   }
 
   async function searchOldItems(queryOverride) {
-    // Wahi sold-items list jo 7-Day Replace use karta hai, bas yahan
-    // 7 din ki limit nahi hai — kitna bhi purana bika piece milega.
+    // Same sold-items list as 7-Day Replace, without the 7-day limit.
     const q = (queryOverride ?? oldSearch).trim();
     setOldSearching(true);
     setError("");
@@ -513,11 +510,11 @@ export default function SaleDashboard() {
       }
       const json = await res.json();
       if (!res.ok || !json.success)
-        throw new Error(json.error || "Bika hua item nahi mila.");
+        throw new Error(json.error || "Sold item not found.");
       setOldResults(json.items || []);
       setOldSearched(true);
     } catch (err) {
-      setError(err.message || "Purana item search nahi hua.");
+      setError(err.message || "Old item search failed.");
     } finally {
       setOldSearching(false);
     }
@@ -531,7 +528,7 @@ export default function SaleDashboard() {
     setOldSearch("");
     setOldResults([]);
     setOldSearched(false);
-    // Bill wala customer hi default rahe, agar pehle se koi chuna nahi hai
+    // Default to the customer on the original bill.
     if (!customerId && item.customerId) setCustomerId(item.customerId);
   }
 
@@ -548,23 +545,22 @@ export default function SaleDashboard() {
 
   function validateOldItem() {
     if (!selectedOld)
-      return "Purana item chuno.";
+      return "Select the old item.";
     if (!Number.isFinite(oldWeight) || oldWeight <= 0)
       return "Weight sahi daalo.";
     if (oldWeight > billWeight + 0.001)
-      return "Weight bill se zyada hai.";
+      return "Weight exceeds the bill weight.";
     if (weightDiff > 0.001 && !weightReason.trim())
-      return "Wajah likho.";
+      return "Enter the reason.";
     if (Number(nonSilverWeight || 0) >= oldWeight && oldWeight > 0)
       return "Stone weight kam rakho.";
     if (!conditionConfirmed)
-      return "Condition confirm karo.";
+      return "Confirm the item condition.";
     return "";
   }
 
   async function submitExchange() {
-    // lifetime_exchange — API bill, wallet surplus rupees, returned
-    // stock, ledger sab sambhalta hai.
+    // The exchange API handles billing, wallet credit, returned stock and ledger.
     const oldError = validateOldItem();
     if (oldError) {
       setError(oldError);
@@ -572,15 +568,15 @@ export default function SaleDashboard() {
     }
     if (isLifetime) {
       if (selectedPieces.length !== 1) {
-        setError("Exchange me naya item sirf 1 piece chuno.");
+        setError("Select only one new item for exchange.");
         return;
       }
       if (!exchangeCalc) {
-        setError("Hisaab nahi bana — silver rate / purana weight check karo.");
+        setError("Unable to calculate. Check the silver rate and old item weight.");
         return;
       }
       if (exchangeCalc.surplusRupees > 0 && !customerId) {
-        setError("Bacha credit wallet me jayega — customer chuno.");
+        setError("Select a customer for the wallet credit.");
         return;
       }
     }
@@ -613,7 +609,7 @@ export default function SaleDashboard() {
       }
       const json = await res.json();
       if (!res.ok || !json.success)
-        throw new Error(json.error || "Exchange save nahi hua.");
+        throw new Error(json.error || "Exchange could not be saved.");
       if (json.sale?.id) {
         window.location.href = `/sale/invoice/${encodeURIComponent(json.sale.id)}`;
         return;
@@ -622,7 +618,7 @@ export default function SaleDashboard() {
       setSaving(false);
       loadOptions();
     } catch (err) {
-      setError(err.message || "Exchange save nahi hua.");
+      setError(err.message || "Exchange could not be saved.");
       setSaving(false);
     }
   }
@@ -1007,7 +1003,7 @@ export default function SaleDashboard() {
           </div>
 
           {/* CUSTOMER WALLET BANNER */}
-          {exchangeMode === "seven" && selectedCustomer && customerWalletBalance > 0 && (
+          {selectedCustomer && customerWalletBalance > 0 && (
             <div
               style={{
                 marginTop: "10px",
@@ -1166,7 +1162,7 @@ export default function SaleDashboard() {
             )}
           </div>
 
-          {/* REPLACE / EXCHANGE SECTION — salesperson yahin se karta hai */}
+          {/* REPLACE / EXCHANGE */}
           <div
             style={{
               marginTop: "12px",
@@ -1188,7 +1184,7 @@ export default function SaleDashboard() {
             >
               {[
                 ["seven", "7-Day Replace"],
-                ["lifetime", "Purana Silver Exchange"],
+                ["lifetime", "Old Silver Exchange"],
               ].map(([mode, label]) => (
                 <button
                   key={mode}
@@ -1351,7 +1347,7 @@ export default function SaleDashboard() {
                       whiteSpace: "nowrap",
                     }}
                   >
-                    ⇄ Purana Item
+                    ⇄ Old Item
                   </button>
                 </div>
 
@@ -1420,16 +1416,16 @@ export default function SaleDashboard() {
                     </div>
                     {oldWeight > billWeight + 0.001 && (
                       <div style={{ marginTop: "4px", color: "#b91c1c", fontWeight: 600 }}>
-                        Weight bill se zyada hai.
+                        Weight exceeds the bill weight.
                       </div>
                     )}
                     {weightDiff > 0.001 && (
                       <label style={{ display: "block", marginTop: "8px" }}>
-                        Wajah *
+                        Reason *
                         <input
                           className="sale-search"
                           type="text"
-                          placeholder="Toota / hissa gayab"
+                          placeholder="Broken / missing part"
                           value={weightReason}
                           onChange={(e) => setWeightReason(e.target.value)}
                         />
@@ -1447,7 +1443,7 @@ export default function SaleDashboard() {
                   }}
                 >
                   <label>
-                    Stone weight (g)
+                    Stone Weight (g)
                     <input
                       className="sale-search"
                       type="number"
@@ -1472,7 +1468,7 @@ export default function SaleDashboard() {
                     checked={conditionConfirmed}
                     onChange={(e) => setConditionConfirmed(e.target.checked)}
                   />
-                  925 · condition theek hai *
+                  925 silver · condition confirmed *
                 </label>
 
                 {customerCreditGrams > 0 && (
@@ -1498,8 +1494,6 @@ export default function SaleDashboard() {
             )}
           </div>
 
-          {exchangeMode === "seven" && (
-            <>
           <label className="sale-label" htmlFor="discount">
             Discounts
           </label>
@@ -1509,6 +1503,8 @@ export default function SaleDashboard() {
             value={discountId}
             onChange={(event) => setDiscountId(event.target.value)}
             className="sale-discount-select"
+            disabled={isLifetime}
+            title={isLifetime ? "Discounts cannot be combined with Old Silver Exchange" : undefined}
           >
             <option value="">No discount</option>
 
@@ -1531,36 +1527,34 @@ export default function SaleDashboard() {
               </option>
             ))}
           </select>
-            </>
-          )}
 
           {isLifetime && (
             <div className="sale-totals">
               {exchangeCalc ? (
                 <>
                   <div>
-                    <span>Naya item</span>
+                    <span>New Item</span>
                     <strong>{money(exchangeCalc.newItemPrice)}</strong>
                   </div>
                   <div style={{ color: "#065f46" }}>
-                    <span>Purana minus</span>
+                    <span>Less: Old Item Value</span>
                     <strong>− {money(exchangeCalc.creditValue)}</strong>
                   </div>
                   {exchangeCalc.walletCreditValue > 0 && (
                     <div style={{ color: "#065f46" }}>
-                      <span>Wallet minus</span>
+                      <span>Less: Wallet Credit</span>
                       <strong>− {money(exchangeCalc.walletCreditValue)}</strong>
                     </div>
                   )}
                   {exchangeCalc.surplusRupees > 0 && (
                     <div style={{ color: "#065f46" }}>
-                      <span>Wallet me jayega</span>
+                      <span>Wallet Credit</span>
                       <strong>+ {money(exchangeCalc.surplusRupees)}</strong>
                     </div>
                   )}
                 </>
               ) : (
-                <div><span>Purana minus</span><strong>− {money(oldCreditGrams * silverRate)}</strong></div>
+                <div><span>Less: Old Item Value</span><strong>− {money(oldCreditGrams * silverRate)}</strong></div>
               )}
               <div className="sale-grand-total">
                 <span>Payable Now</span>
@@ -1632,7 +1626,7 @@ export default function SaleDashboard() {
               }}
             >
               <strong>
-                Wallet me jayega: {money(walletCreditToAdd)}
+                Wallet Credit: {money(walletCreditToAdd)}
               </strong>
               
             </div>
@@ -1844,7 +1838,7 @@ export default function SaleDashboard() {
                 className="sale-search"
                 value={replaceSearch}
                 onChange={(e) => setReplaceSearch(e.target.value)}
-                placeholder="Bill / naam / mobile"
+                placeholder="Bill / name / mobile"
               />
             </div>
 
@@ -1859,7 +1853,7 @@ export default function SaleDashboard() {
             >
               {filteredReplaceableItems.length === 0 ? (
                 <p className="sale-empty">
-                  Kuch nahi mila.
+                  No items found.
                 </p>
               ) : (
                 filteredReplaceableItems.map((item) => (
@@ -1930,7 +1924,7 @@ export default function SaleDashboard() {
         </div>
       )}
 
-      {/* MODAL: BIKE HUE PIECES ME SE PURANA ITEM (KITNA BHI PURANA) */}
+      {/* MODAL: OLD ITEM FROM SOLD PIECES (ANY AGE) */}
       {oldModalOpen && (
         <div
           className="sale-customer-modal-overlay"
@@ -1947,7 +1941,7 @@ export default function SaleDashboard() {
             <div className="sale-customer-modal-header">
               <div>
                 
-                <h2>Purana Item</h2>
+                <h2>Old Item</h2>
               </div>
 
               <button type="button" onClick={() => setOldModalOpen(false)}>
@@ -1968,7 +1962,7 @@ export default function SaleDashboard() {
                     searchOldItems();
                   }
                 }}
-                placeholder="Bill / naam / mobile"
+                placeholder="Bill / name / mobile"
               />
               <button
                 type="button"
@@ -2002,7 +1996,7 @@ export default function SaleDashboard() {
                 <p className="sale-empty">…</p>
               ) : oldResults.length === 0 ? (
                 <p className="sale-empty">
-                  "Kuch nahi mila."
+                  "No items found."
                 </p>
               ) : (
                 oldResults.map((item) => (
