@@ -21,7 +21,7 @@ const sections = [
   ["Sales & Bills", "Quick inline view of outlet invoices and returns."],
   ["Salespersons", "Add names, mobile numbers and addresses; view their bills."],
   ["Products & Inventory", "Catalogue, stock receipts and stock movements."],
-  ["Silver Exchange", "Purana Sivaah silver minus, sirf making + balance silver. 7-day exchange bhi yahin.", "/admin/exchange"],
+  ["Silver Exchange History", "Exchange sale dashboard se hota hai (salesperson). Yahan sirf record dikhta hai.", "/admin/exchange"],
   ["Stock Check Sheet", "Physical ginati: har piece dekho, tick karo, missing/kharab mark karo.", "/admin/stock-check"],
   ["Pricing Inventory", "View piece-wise costs, selling prices and margins."],
   ["Opening Balances", "Set up and verify the starting financial position."],

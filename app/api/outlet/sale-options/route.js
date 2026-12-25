@@ -77,6 +77,7 @@ export async function GET() {
           batchId: piece.batchId,
           weight,
           listPrice,
+          makingPerGram: batch.labourPerGram,
         });
       }
     }
@@ -88,6 +89,7 @@ export async function GET() {
         whatsappNumber: customer.whatsappNumber || "",
         address: customer.address || "",
         walletBalance: Number(customer.walletBalance || 0),
+        exchangeCreditGrams: Number(customer.exchangeCreditGrams || 0),
       })),
 
       pieces,
