@@ -548,17 +548,17 @@ export default function SaleDashboard() {
 
   function validateOldItem() {
     if (!selectedOld)
-      return "Purana item bike hue pieces ki list se chuno (⇄ Purana Item button).";
+      return "Purana item chuno.";
     if (!Number.isFinite(oldWeight) || oldWeight <= 0)
-      return "Wapis item ka tola hua weight sahi daalo (0 se zyada).";
+      return "Weight sahi daalo.";
     if (oldWeight > billWeight + 0.001)
-      return `Tola hua weight (${oldWeight.toFixed(3)}g) bill weight (${billWeight.toFixed(3)}g) se zyada hai — exchange nahi hoga. Dobara tolo, phir bhi zyada ho toh Mayank/admin se baat karo.`;
+      return "Weight bill se zyada hai.";
     if (weightDiff > 0.001 && !weightReason.trim())
-      return "Weight bill se kam hai — wajah likho (toota hai / hissa gayab / lock missing).";
+      return "Wajah likho.";
     if (Number(nonSilverWeight || 0) >= oldWeight && oldWeight > 0)
-      return "Stone/non-silver weight tole hue weight se kam hona chahiye.";
+      return "Stone weight kam rakho.";
     if (!conditionConfirmed)
-      return "Confirm karo: item Sivaah ka 925 hai aur reasonable condition me hai.";
+      return "Condition confirm karo.";
     return "";
   }
 
@@ -880,7 +880,6 @@ export default function SaleDashboard() {
         <div>
           <div className="sale-eyebrow">SIVAAH OUTLET</div>
           <h1>New Sale</h1>
-          <p>Select the customer, exact jewellery pieces and payment.</p>
         </div>
 
         <Link href="/" className="sale-home-button">
@@ -1025,11 +1024,9 @@ export default function SaleDashboard() {
             >
               <div>
                 <strong style={{ color: "#065f46" }}>
-                  Wallet Balance Available: {money(customerWalletBalance)}
+                  Wallet: {money(customerWalletBalance)}
                 </strong>
-                <div style={{ color: "#047857", fontSize: "12px" }}>
-                  Redeem against this purchase
-                </div>
+                
               </div>
               <label
                 style={{
@@ -1247,12 +1244,7 @@ export default function SaleDashboard() {
                     marginTop: "10px",
                   }}
                 >
-                  <div style={{ fontSize: "11px", color: "#6b7280" }}>
-                    Bina pehna item, bill ke saath, last 7 days me bika ho —
-                    full value credit. Item toota ho ya weight kam ho toh
-                    yahan nahi — &quot;Purana Silver Exchange&quot; tab se karo,
-                    wahan tole hue weight par credit milega.
-                  </div>
+                  <div style={{ fontSize: "11px", color: "#6b7280" }}>Last 7 days</div>
                   <button
                     type="button"
                     onClick={() => {
@@ -1298,20 +1290,6 @@ export default function SaleDashboard() {
                             Bill: {rep.billNumber} · {rep.weight.toFixed(3)} g ·{" "}
                             {rep.customerName}
                           </div>
-                          <span
-                            style={{
-                              display: "inline-block",
-                              marginTop: "3px",
-                              fontSize: "10px",
-                              fontWeight: 600,
-                              color: "#065f46",
-                              background: "#ecfdf5",
-                              padding: "1px 6px",
-                              borderRadius: "4px",
-                            }}
-                          >
-                            ✓ Returns to Stock
-                          </span>
                         </div>
                         <div style={{ textAlign: "right" }}>
                           <strong style={{ color: "#b91c1c", display: "block" }}>
@@ -1350,12 +1328,7 @@ export default function SaleDashboard() {
                   }}
                 >
                   <div style={{ fontSize: "11px", color: "#6b7280" }}>
-                    Bike hue maal me se purana piece wapis hoga — kitna bhi
-                    purana bill chalega. Purane silver ki keemat aaj ke rate
-                    par naye item ki keemat me se minus hogi (92.5% pure
-                    silver — 10g par 9.25g). Naya item upar se 1 piece
-                    chuno. Discount nahi lagega. Aaj ka rate:{" "}
-                    {silverRate ? `₹${silverRate}/g` : "set nahi hai"}
+                    Rate: {silverRate ? `₹${silverRate}/g` : "—"}
                   </div>
                   <button
                     type="button"
@@ -1400,29 +1373,8 @@ export default function SaleDashboard() {
                     <div>
                       <strong>{selectedOld.name}</strong>
                       <div style={{ color: "#6b7280" }}>
-                        Bill: {selectedOld.billNumber} · bill weight{" "}
-                        {billWeight.toFixed(3)} g · tola hua{" "}
-                        {oldWeight.toFixed(3)} g
-                        {weightDiff > 0.001
-                          ? ` (kam ${weightDiff.toFixed(3)} g)`
-                          : ""}{" "}
-                        · {selectedOld.customerName}
+                        Bill: {selectedOld.billNumber} · {oldWeight.toFixed(3)} g
                       </div>
-                      <span
-                        style={{
-                          display: "inline-block",
-                          marginTop: "3px",
-                          fontSize: "10px",
-                          fontWeight: 600,
-                          color: "#065f46",
-                          background: "#ecfdf5",
-                          padding: "1px 6px",
-                          borderRadius: "4px",
-                        }}
-                      >
-                        ✓ Wapis hoga — credit {oldCreditGrams.toFixed(3)} g
-                        pure silver
-                      </span>
                     </div>
                     <button
                       type="button"
@@ -1455,16 +1407,7 @@ export default function SaleDashboard() {
                       }}
                     >
                       <label>
-                        Bill weight (g)
-                        <input
-                          className="sale-search"
-                          type="number"
-                          value={billWeight.toFixed(3)}
-                          disabled
-                        />
-                      </label>
-                      <label>
-                        Tola hua weight (g) — toota ho toh badlo *
+                        Weight (g) *
                         <input
                           className="sale-search"
                           type="number"
@@ -1477,19 +1420,16 @@ export default function SaleDashboard() {
                     </div>
                     {oldWeight > billWeight + 0.001 && (
                       <div style={{ marginTop: "4px", color: "#b91c1c", fontWeight: 600 }}>
-                        Tola hua weight bill se zyada hai — exchange nahi
-                        hoga. Dobara tolo.
+                        Weight bill se zyada hai.
                       </div>
                     )}
                     {weightDiff > 0.001 && (
                       <label style={{ display: "block", marginTop: "8px" }}>
-                        Weight kam kyu hai? Wajah likho * (kam{" "}
-                        {weightDiff.toFixed(3)} g — credit tole hue weight
-                        par milega)
+                        Wajah *
                         <input
                           className="sale-search"
                           type="text"
-                          placeholder="Jaise: chain tooti hai, ek hissa gayab hai"
+                          placeholder="Toota / hissa gayab"
                           value={weightReason}
                           onChange={(e) => setWeightReason(e.target.value)}
                         />
@@ -1507,7 +1447,7 @@ export default function SaleDashboard() {
                   }}
                 >
                   <label>
-                    Stone / non-silver weight (g)
+                    Stone weight (g)
                     <input
                       className="sale-search"
                       type="number"
@@ -1532,71 +1472,8 @@ export default function SaleDashboard() {
                     checked={conditionConfirmed}
                     onChange={(e) => setConditionConfirmed(e.target.checked)}
                   />
-                  Item Sivaah ka 925 hai aur reasonable condition me hai *
+                  925 · condition theek hai *
                 </label>
-
-                {oldWeight > 0 && (
-                  <div
-                    style={{
-                      marginTop: "10px",
-                      padding: "10px 12px",
-                      borderRadius: "8px",
-                      background: "#fff",
-                      border: "1px solid #e5e7eb",
-                    }}
-                  >
-                    <div>
-                      Bill weight: <strong>{billWeight.toFixed(3)} g</strong>
-                      {weightDiff > 0.001 ? (
-                        <>
-                          {" "}· tola hua:{" "}
-                          <strong>{oldWeight.toFixed(3)} g</strong> (kam{" "}
-                          {weightDiff.toFixed(3)} g)
-                        </>
-                      ) : null}{" "}
-                      → credit:{" "}
-                      <strong style={{ color: "#065f46" }}>
-                        {oldCreditGrams.toFixed(3)} g pure silver
-                      </strong>
-                    </div>
-                    {!newPieceForExchange && (
-                      <div style={{ marginTop: "4px", color: "#b91c1c" }}>
-                        Upar Available Jewellery se naya item 1 piece chuno.
-                      </div>
-                    )}
-                    {exchangeCalc && (
-                      <div style={{ marginTop: "6px", display: "grid", gap: "2px" }}>
-                        <span>
-                          Naya item: {newPieceForExchange.name}{" "}
-                          {Number(newPieceForExchange.weight).toFixed(3)} g —{" "}
-                          {money(exchangeCalc.newItemPrice)}
-                        </span>
-                        <span style={{ color: "#065f46" }}>
-                          Purana silver minus: {oldCreditGrams.toFixed(3)} g
-                          pure × ₹{silverRate} = −{" "}
-                          {money(exchangeCalc.creditValue)}
-                        </span>
-                        {exchangeCalc.walletCreditValue > 0 && (
-                          <span style={{ color: "#065f46" }}>
-                            Wallet credit minus:{" "}
-                            {exchangeCalc.walletGramsUsed.toFixed(3)} g × ₹
-                            {silverRate} = −{" "}
-                            {money(exchangeCalc.walletCreditValue)}
-                          </span>
-                        )}
-                        {exchangeCalc.surplusRupees > 0 && (
-                          <span style={{ color: "#065f46" }}>
-                            Bacha paisa {money(exchangeCalc.surplusRupees)}{" "}
-                            wallet rupees me jayega (cash nahi milega)
-                          </span>
-                        )}
-                        <strong>
-                          Customer dega: {money(exchangeCalc.payableByCustomer)}
-                        </strong>
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 {customerCreditGrams > 0 && (
                   <label
@@ -1614,8 +1491,7 @@ export default function SaleDashboard() {
                       checked={useWalletGrams}
                       onChange={(e) => setUseWalletGrams(e.target.checked)}
                     />
-                    Pehle ka bacha credit istemal karo (
-                    {customerCreditGrams.toFixed(3)} g wallet me hai)
+                    Wallet credit ({customerCreditGrams.toFixed(3)} g)
                   </label>
                 )}
               </div>
@@ -1655,12 +1531,6 @@ export default function SaleDashboard() {
               </option>
             ))}
           </select>
-
-          <p className="sale-help">
-            Ineligible discounts are shown but cannot be selected. Eligibility
-            is checked again by the server. The discount is capped at 15% per
-            eligible item.
-          </p>
             </>
           )}
 
@@ -1673,30 +1543,24 @@ export default function SaleDashboard() {
                     <strong>{money(exchangeCalc.newItemPrice)}</strong>
                   </div>
                   <div style={{ color: "#065f46" }}>
-                    <span>
-                      Purana silver minus ({oldCreditGrams.toFixed(3)} g × ₹
-                      {silverRate})
-                    </span>
+                    <span>Purana minus</span>
                     <strong>− {money(exchangeCalc.creditValue)}</strong>
                   </div>
                   {exchangeCalc.walletCreditValue > 0 && (
                     <div style={{ color: "#065f46" }}>
-                      <span>Wallet credit minus</span>
+                      <span>Wallet minus</span>
                       <strong>− {money(exchangeCalc.walletCreditValue)}</strong>
                     </div>
                   )}
                   {exchangeCalc.surplusRupees > 0 && (
                     <div style={{ color: "#065f46" }}>
-                      <span>Bacha paisa wallet rupees me</span>
+                      <span>Wallet me jayega</span>
                       <strong>+ {money(exchangeCalc.surplusRupees)}</strong>
                     </div>
                   )}
                 </>
               ) : (
-                <div>
-                  <span>Purana silver credit</span>
-                  <strong>{oldCreditGrams.toFixed(3)} g</strong>
-                </div>
+                <div><span>Purana minus</span><strong>− {money(oldCreditGrams * silverRate)}</strong></div>
               )}
               <div className="sale-grand-total">
                 <span>Payable Now</span>
@@ -1768,14 +1632,9 @@ export default function SaleDashboard() {
               }}
             >
               <strong>
-                + {money(walletCreditToAdd)} Surplus Credit → Customer Wallet
+                Wallet me jayega: {money(walletCreditToAdd)}
               </strong>
-              <div style={{ fontSize: "11px", marginTop: "2px" }}>
-                Returned item value exceeds new item by{" "}
-                {money(walletCreditToAdd)}. It will be added to{" "}
-                {selectedCustomer?.name || "the customer"}&apos;s wallet
-                (New balance: {money(customerWalletBalance + walletCreditToAdd)}).
-              </div>
+              
             </div>
           )}
 
@@ -1800,13 +1659,6 @@ export default function SaleDashboard() {
               </option>
             ))}
           </select>
-
-          {salespersons.length === 0 && (
-            <p className="sale-help">
-              No salesperson names were returned. Check that
-              /api/outlet/salespersons is available.
-            </p>
-          )}
 
           {!splitPayment ? (
             <div className="sale-single-payment">
@@ -1950,15 +1802,11 @@ export default function SaleDashboard() {
             }
           >
             {saving
-              ? "Save ho raha hai…"
+              ? "Saving…"
               : isLifetime
-              ? "Exchange Complete Karo & Bill Kholo"
+              ? "Complete Exchange"
               : "Complete Sale & Open Invoice"}
           </button>
-
-          <p className="sale-help">
-            Once saved, the invoice will open automatically.
-          </p>
         </aside>
       </form>
 
@@ -1978,12 +1826,8 @@ export default function SaleDashboard() {
           >
             <div className="sale-customer-modal-header">
               <div>
-                <span>EXCHANGE / RETURN (LAST 7 DAYS)</span>
-                <h2>Select Sold Item to Replace</h2>
-                <p>
-                  Search by Bill #, Product Name, SKU, Customer Name, Mobile or
-                  Weight.
-                </p>
+                
+                <h2>Replace Sold Item</h2>
               </div>
 
               <button
@@ -2000,7 +1844,7 @@ export default function SaleDashboard() {
                 className="sale-search"
                 value={replaceSearch}
                 onChange={(e) => setReplaceSearch(e.target.value)}
-                placeholder="e.g. SV/2026-27/000012, Ring, Challa, 3.12, Rahul, 98765…"
+                placeholder="Bill / naam / mobile"
               />
             </div>
 
@@ -2015,7 +1859,7 @@ export default function SaleDashboard() {
             >
               {filteredReplaceableItems.length === 0 ? (
                 <p className="sale-empty">
-                  No replaceable sold items found in the last 7 days.
+                  Kuch nahi mila.
                 </p>
               ) : (
                 filteredReplaceableItems.map((item) => (
@@ -2058,7 +1902,7 @@ export default function SaleDashboard() {
                           fontSize: "14px",
                         }}
                       >
-                        Credit: {money(item.creditValue)}
+                        − {money(item.creditValue)}
                       </strong>
                       <button
                         type="button"
@@ -2102,13 +1946,8 @@ export default function SaleDashboard() {
           >
             <div className="sale-customer-modal-header">
               <div>
-                <span>PURANA SILVER EXCHANGE</span>
-                <h2>Bika Hua Piece Chuno</h2>
-                <p>
-                  Bill #, SKU, item naam, customer naam ya mobile se dhundho.
-                  Kitna bhi purana bill chalega. Jo piece pehle wapis ho
-                  chuka hai woh nahi dikhega.
-                </p>
+                
+                <h2>Purana Item</h2>
               </div>
 
               <button type="button" onClick={() => setOldModalOpen(false)}>
@@ -2129,7 +1968,7 @@ export default function SaleDashboard() {
                     searchOldItems();
                   }
                 }}
-                placeholder="e.g. SV/2026-27/000012, Ring, SKU, Rahul, 98765…"
+                placeholder="Bill / naam / mobile"
               />
               <button
                 type="button"
@@ -2160,12 +1999,10 @@ export default function SaleDashboard() {
               }}
             >
               {oldSearching ? (
-                <p className="sale-empty">Dhundh raha hai…</p>
+                <p className="sale-empty">…</p>
               ) : oldResults.length === 0 ? (
                 <p className="sale-empty">
-                  {oldSearched
-                    ? "Is search se koi bika hua piece nahi mila. Bill number / mobile check karo."
-                    : "Search karo ya list load hone do."}
+                  "Kuch nahi mila."
                 </p>
               ) : (
                 oldResults.map((item) => (
@@ -2209,7 +2046,7 @@ export default function SaleDashboard() {
                           fontSize: "14px",
                         }}
                       >
-                        Credit: {(item.weight * 0.925).toFixed(3)} g
+                        − {money(item.weight * 0.925 * silverRate)}
                       </strong>
                       <button
                         type="button"
@@ -2252,7 +2089,6 @@ export default function SaleDashboard() {
               <div>
                 <span>NEW CUSTOMER</span>
                 <h2>Add Customer</h2>
-                <p>Register a customer without leaving this bill.</p>
               </div>
 
               <button

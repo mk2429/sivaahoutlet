@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import "./outlet-dashboard.css";
 import CustomerManager from "./CustomerManager";
-import { calculateSellingBreakdown } from "@/lib/pricing";
 
 const money = (value) =>
   Number(value || 0).toLocaleString("en-IN", {
@@ -35,9 +34,6 @@ async function fetchJson(url) {
   return data;
 }
 
-// Selling breakup ka ek hi formula lib/pricing me hai (dashboard/sale/exchange).
-const calculatePriceBreakdown = calculateSellingBreakdown;
-
 export default function OutletDashboard() {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
@@ -51,8 +47,6 @@ export default function OutletDashboard() {
   const [today, setToday] = useState("");
   const [silverRate, setSilverRate] = useState(null);
   const [loadingSilverRate, setLoadingSilverRate] = useState(true);
-  const [showPriceBreakup, setShowPriceBreakup] = useState(false);
-  const [expandedOffers, setExpandedOffers] = useState({});
 
   const loadSilverRate = async () => {
     try {
@@ -70,11 +64,8 @@ export default function OutletDashboard() {
         throw new Error("Invalid silver rate");
       }
 
-      const rateWithoutGST = inclusiveRate / 1.03;
-
       setSilverRate({
         inclusive: inclusiveRate,
-        withoutGST: rateWithoutGST,
         updatedAt: data.rate.updatedAt,
       });
     } catch (error) {
@@ -131,8 +122,6 @@ export default function OutletDashboard() {
 
     function handleKeyDown(event) {
       if (event.key === "Escape") {
-        setShowPriceBreakup(false);
-        setExpandedOffers({});
         setSelectedProduct(null);
       }
     }
@@ -224,16 +213,8 @@ export default function OutletDashboard() {
     window.open(whatsappUrl, "_blank", "noopener,noreferrer");
   }
 
-  function toggleOfferBreakdown(offerId) {
-    setExpandedOffers((prev) => ({
-      ...prev,
-      [offerId]: !prev[offerId],
-    }));
-  }
 
   function closeRatesModal() {
-    setShowPriceBreakup(false);
-    setExpandedOffers({});
     setSelectedProduct(null);
   }
 
@@ -308,25 +289,16 @@ export default function OutletDashboard() {
                 "Loading..."
               ) : silverRate ? (
                 <>
-                  {money(silverRate.withoutGST)}
+                  {money(silverRate.inclusive)}
                   <span>/ g</span>
                 </>
               ) : (
                 "Unavailable"
               )}
             </div>
-
-            <p className="silver-rate-note">
-              925 Silver · Rate excluding 3% GST
-            </p>
           </div>
 
           <div className="silver-rate-meta">
-            <span>GST-inclusive API rate</span>
-
-            <strong>
-              {silverRate ? `${money(silverRate.inclusive)} / g` : "—"}
-            </strong>
 
             {silverRate?.updatedAt && (
               <small>
@@ -466,8 +438,6 @@ export default function OutletDashboard() {
                     type="button"
                     className="rates-button"
                     onClick={() => {
-                      setShowPriceBreakup(false);
-                      setExpandedOffers({});
                       setSelectedProduct(product);
                     }}
                   >
@@ -499,7 +469,7 @@ export default function OutletDashboard() {
           >
             <header className="rates-modal-header">
               <div>
-                <p className="eyebrow">PRICE &amp; OFFERS</p>
+                
                 <h2 id="rates-modal-title">Rates &amp; Discounts</h2>
                 <p>{selectedProduct.name}</p>
                 <small>
@@ -519,72 +489,11 @@ export default function OutletDashboard() {
             </header>
 
             <div className="modal-standard-price">
-              <span>Standard selling price</span>
+              <span>Price</span>
 
               <strong>{money(selectedProduct.sp)}</strong>
 
               <small>Weight: {selectedProduct.weight} g</small>
-
-              {silverRate && (
-                <div className="price-breakup-wrapper">
-                  <button
-                    type="button"
-                    className="price-breakup-toggle"
-                    onClick={() => setShowPriceBreakup((prev) => !prev)}
-                  >
-                    <span>
-                      {showPriceBreakup
-                        ? "Hide full breakdown"
-                        : "View full breakdown"}
-                    </span>
-
-                    <span
-                      className={`price-breakup-arrow ${
-                        showPriceBreakup ? "open" : ""
-                      }`}
-                    >
-                      ↓
-                    </span>
-                  </button>
-
-                  {showPriceBreakup && (
-                    <div className="price-breakup">
-                      {(() => {
-                        const { silverValue, craftsmanship, plating, gst } =
-                          calculatePriceBreakdown({
-                            price: selectedProduct.sp,
-                            weight: selectedProduct.weight,
-                            silverRateInclusive: silverRate.inclusive,
-                          });
-
-                        return (
-                          <div className="price-breakup-table">
-                            <div className="price-breakup-item">
-                              <span>Silver Value</span>
-                              <strong>{money(silverValue)}</strong>
-                            </div>
-
-                            <div className="price-breakup-item">
-                              <span>Craftsmanship</span>
-                              <strong>{money(craftsmanship)}</strong>
-                            </div>
-
-                            <div className="price-breakup-item">
-                              <span>Rhodium Plating</span>
-                              <strong>{money(plating)}</strong>
-                            </div>
-
-                            <div className="price-breakup-item">
-                              <span>GST (3%)</span>
-                              <strong>{money(gst)}</strong>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
 
             <div className="rates-modal-body">
@@ -592,12 +501,10 @@ export default function OutletDashboard() {
 
               {selectedOffers.length === 0 ? (
                 <div className="no-offers">
-                  <strong>No matching offers right now</strong>
-                  <p>The standard selling price applies to this piece.</p>
+                  <strong>No offers</strong>
                 </div>
               ) : (
                 selectedOffers.map((offer) => {
-                  const isOfferExpanded = !!expandedOffers[offer.id];
 
                   return (
                     <article className="offer-card" key={offer.id}>
@@ -620,94 +527,9 @@ export default function OutletDashboard() {
 
                         <div className="offer-card-price">
                           <strong>{money(offer.price)}</strong>
-                          <small>Indicative price</small>
+                          
                         </div>
                       </div>
-
-                      {silverRate && (
-                        <div className="price-breakup-wrapper">
-                          <button
-                            type="button"
-                            className="price-breakup-toggle"
-                            onClick={() => toggleOfferBreakdown(offer.id)}
-                          >
-                            <span>
-                              {isOfferExpanded
-                                ? "Hide full breakdown"
-                                : "View full breakdown"}
-                            </span>
-
-                            <span
-                              className={`price-breakup-arrow ${
-                                isOfferExpanded ? "open" : ""
-                              }`}
-                            >
-                              ↓
-                            </span>
-                          </button>
-
-                          {isOfferExpanded && (
-                            <div className="price-breakup">
-                              {(() => {
-                                const {
-                                  silverValue,
-                                  craftsmanship,
-                                  plating,
-                                  gst,
-                                } = calculatePriceBreakdown({
-                                  price: offer.price,
-                                  weight: selectedProduct.weight,
-                                  silverRateInclusive: silverRate.inclusive,
-                                });
-
-                                return (
-                                  <div className="price-breakup-table">
-                                    <div className="price-breakup-item">
-                                      <span>Silver Value</span>
-                                      <strong>{money(silverValue)}</strong>
-                                    </div>
-
-                                    <div className="price-breakup-item">
-                                      <span>Craftsmanship</span>
-                                      <strong>{money(craftsmanship)}</strong>
-                                    </div>
-
-                                    <div className="price-breakup-item">
-                                      <span>Rhodium Plating</span>
-                                      <strong>{money(plating)}</strong>
-                                    </div>
-
-                                    <div className="price-breakup-item">
-                                      <span>GST (3%)</span>
-                                      <strong>{money(gst)}</strong>
-                                    </div>
-                                  </div>
-                                );
-                              })()}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="offer-savings">
-                        Potential saving: {money(offer.amountOff)}
-                      </div>
-
-                      <div className="offer-criteria">
-                        <strong>Offer criteria</strong>
-                        <ul>
-                          {(offer.criteria || []).map((criterion, index) => (
-                            <li key={`${offer.id}-${index}`}>{criterion}</li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      {offer.requiresBillCheck && (
-                        <p className="offer-condition-note">
-                          Final eligibility depends on the complete bill and the
-                          offer criteria.
-                        </p>
-                      )}
                     </article>
                   );
                 })
