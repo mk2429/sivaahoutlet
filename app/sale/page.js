@@ -121,6 +121,8 @@ export default function SaleDashboard() {
   const [oldSearching, setOldSearching] = useState(false);
   const [oldSearched, setOldSearched] = useState(false);
   const [selectedOld, setSelectedOld] = useState(null);
+  const [actualWeight, setActualWeight] = useState("");
+  const [weightReason, setWeightReason] = useState("");
   const [nonSilverWeight, setNonSilverWeight] = useState("0");
   const [oldPurity, setOldPurity] = useState("92.5");
   const [conditionConfirmed, setConditionConfirmed] = useState(false);
@@ -421,7 +423,12 @@ export default function SaleDashboard() {
   // Customer deta hai: naye item ki poori making + balance silver
   // (naya weight − credit) aaj ke rate par + GST. Discount combine nahi.
   const isLifetime = exchangeMode === "lifetime";
-  const oldWeight = Number(selectedOld?.weight || 0);
+  const billWeight = Number(selectedOld?.weight || 0);
+  // Toota item: tola hua asal weight haath se daal sakte hain.
+  // Credit asal weight par banta hai, bill weight par nahi.
+  const oldWeight =
+    actualWeight === "" ? billWeight : Number(actualWeight || 0);
+  const weightDiff = Math.round((billWeight - oldWeight) * 1000) / 1000;
   const { creditGrams: oldCreditGrams } = calculateCreditGrams({
     weight: oldWeight,
     nonSilverWeight: Number(nonSilverWeight || 0),
@@ -519,6 +526,8 @@ export default function SaleDashboard() {
 
   function selectOldItem(item) {
     setSelectedOld(item);
+    setActualWeight(String(item.weight ?? ""));
+    setWeightReason("");
     setOldModalOpen(false);
     setOldSearch("");
     setOldResults([]);
@@ -531,6 +540,8 @@ export default function SaleDashboard() {
     return {
       saleId: selectedOld?.saleId || null,
       pieceId: selectedOld?.pieceId || null,
+      actualReturnedWeight: oldWeight,
+      weightDifferenceReason: weightReason.trim(),
       nonSilverWeight: Number(nonSilverWeight || 0),
       purity: Number(oldPurity || 92.5),
       conditionConfirmed,
@@ -540,8 +551,14 @@ export default function SaleDashboard() {
   function validateOldItem() {
     if (!selectedOld)
       return "Purana item bike hue pieces ki list se chuno (⇄ Purana Item button).";
+    if (!Number.isFinite(oldWeight) || oldWeight <= 0)
+      return "Wapis item ka tola hua weight sahi daalo (0 se zyada).";
+    if (oldWeight > billWeight + 0.001)
+      return `Tola hua weight (${oldWeight.toFixed(3)}g) bill weight (${billWeight.toFixed(3)}g) se zyada hai — exchange nahi hoga. Dobara tolo, phir bhi zyada ho toh Mayank/admin se baat karo.`;
+    if (weightDiff > 0.001 && !weightReason.trim())
+      return "Weight bill se kam hai — wajah likho (toota hai / hissa gayab / lock missing).";
     if (Number(nonSilverWeight || 0) >= oldWeight && oldWeight > 0)
-      return "Stone/non-silver weight kul weight se kam hona chahiye.";
+      return "Stone/non-silver weight tole hue weight se kam hona chahiye.";
     if (!conditionConfirmed)
       return "Confirm karo: item Sivaah ka 925 hai aur reasonable condition me hai.";
     return "";
@@ -1234,7 +1251,9 @@ export default function SaleDashboard() {
                 >
                   <div style={{ fontSize: "11px", color: "#6b7280" }}>
                     Bina pehna item, bill ke saath, last 7 days me bika ho —
-                    full value credit.
+                    full value credit. Item toota ho ya weight kam ho toh
+                    yahan nahi — &quot;Purana Silver Exchange&quot; tab se karo,
+                    wahan tole hue weight par credit milega.
                   </div>
                   <button
                     type="button"
@@ -1383,9 +1402,13 @@ export default function SaleDashboard() {
                     <div>
                       <strong>{selectedOld.name}</strong>
                       <div style={{ color: "#6b7280" }}>
-                        Bill: {selectedOld.billNumber} ·{" "}
-                        {Number(selectedOld.weight).toFixed(3)} g ·{" "}
-                        {selectedOld.customerName}
+                        Bill: {selectedOld.billNumber} · bill weight{" "}
+                        {billWeight.toFixed(3)} g · tola hua{" "}
+                        {oldWeight.toFixed(3)} g
+                        {weightDiff > 0.001
+                          ? ` (kam ${weightDiff.toFixed(3)} g)`
+                          : ""}{" "}
+                        · {selectedOld.customerName}
                       </div>
                       <span
                         style={{
@@ -1405,7 +1428,11 @@ export default function SaleDashboard() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setSelectedOld(null)}
+                      onClick={() => {
+                        setSelectedOld(null);
+                        setActualWeight("");
+                        setWeightReason("");
+                      }}
                       style={{
                         background: "none",
                         border: "none",
@@ -1417,6 +1444,59 @@ export default function SaleDashboard() {
                     >
                       Remove
                     </button>
+                  </div>
+                )}
+
+                {selectedOld && (
+                  <div style={{ marginTop: "8px" }}>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "8px",
+                      }}
+                    >
+                      <label>
+                        Bill weight (g)
+                        <input
+                          className="sale-search"
+                          type="number"
+                          value={billWeight.toFixed(3)}
+                          disabled
+                        />
+                      </label>
+                      <label>
+                        Tola hua weight (g) — toota ho toh badlo *
+                        <input
+                          className="sale-search"
+                          type="number"
+                          min="0"
+                          step="0.001"
+                          value={actualWeight}
+                          onChange={(e) => setActualWeight(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    {oldWeight > billWeight + 0.001 && (
+                      <div style={{ marginTop: "4px", color: "#b91c1c", fontWeight: 600 }}>
+                        Tola hua weight bill se zyada hai — exchange nahi
+                        hoga. Dobara tolo.
+                      </div>
+                    )}
+                    {weightDiff > 0.001 && (
+                      <label style={{ display: "block", marginTop: "8px" }}>
+                        Weight kam kyu hai? Wajah likho * (kam{" "}
+                        {weightDiff.toFixed(3)} g — credit tole hue weight
+                        par milega)
+                        <input
+                          className="sale-search"
+                          type="text"
+                          placeholder="Jaise: chain tooti hai, ek hissa gayab hai"
+                          value={weightReason}
+                          onChange={(e) => setWeightReason(e.target.value)}
+                        />
+                      </label>
+                    )}
                   </div>
                 )}
 
@@ -1480,8 +1560,15 @@ export default function SaleDashboard() {
                     }}
                   >
                     <div>
-                      Purana weight: <strong>{oldWeight.toFixed(3)} g</strong> →
-                      credit:{" "}
+                      Bill weight: <strong>{billWeight.toFixed(3)} g</strong>
+                      {weightDiff > 0.001 ? (
+                        <>
+                          {" "}· tola hua:{" "}
+                          <strong>{oldWeight.toFixed(3)} g</strong> (kam{" "}
+                          {weightDiff.toFixed(3)} g)
+                        </>
+                      ) : null}{" "}
+                      → credit:{" "}
                       <strong style={{ color: "#065f46" }}>
                         {oldCreditGrams.toFixed(3)} g pure silver
                       </strong>

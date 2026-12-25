@@ -85,9 +85,13 @@ export default function ExchangeHistoryPage() {
               {e.salespersonName || "—"}
             </div>
             <div style={{ color: "#374151" }}>
-              Purana: {e.oldItemName} {grams(e.oldWeight)} (bill{" "}
-              {e.originalBillNumber || "—"}) → credit {grams(e.creditGrams)}{" "}
-              pure silver
+              Purana: {e.oldItemName} bill weight{" "}
+              {grams(e.billWeight || e.oldWeight)}
+              {Number(e.weightDifference || 0) > 0.001
+                ? ` · tola hua ${grams(e.actualReturnedWeight || e.oldWeight)} (kam ${grams(e.weightDifference)}${e.weightDifferenceReason ? ` — ${e.weightDifferenceReason}` : ""})`
+                : ""}{" "}
+              (bill {e.originalBillNumber || "—"}) → credit{" "}
+              {grams(e.creditGrams)} pure silver
             </div>
             {e.newItemName && (
               <div style={{ color: "#374151" }}>

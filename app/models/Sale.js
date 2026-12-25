@@ -55,7 +55,11 @@ const ReplacedItemSnapshotSchema = new mongoose.Schema(
     name: { type: String, required: true },
     sku: { type: String, default: "" },
     batchId: { type: String, default: "" },
-    weight: { type: Number, required: true, min: 0 },
+    weight: { type: Number, required: true, min: 0 }, // asal wapis weight
+    billWeight: { type: Number, default: 0, min: 0 },
+    actualReturnedWeight: { type: Number, default: 0, min: 0 },
+    weightDifference: { type: Number, default: 0 },
+    weightDifferenceReason: { type: String, default: "", trim: true, maxlength: 500 },
     creditAmount: { type: Number, required: true, min: 0 },
   },
   { _id: false }
@@ -249,7 +253,11 @@ const SaleSchema = new mongoose.Schema(
       entryNumber: { type: String, default: "" },
       mode: { type: String, default: "" },
       oldItemName: { type: String, default: "" },
-      oldWeight: { type: Number, default: 0 },
+      oldWeight: { type: Number, default: 0 }, // asal wapis weight
+      billWeight: { type: Number, default: 0 },
+      actualReturnedWeight: { type: Number, default: 0 },
+      weightDifference: { type: Number, default: 0 },
+      weightDifferenceReason: { type: String, default: "" },
       nonSilverWeight: { type: Number, default: 0 },
       oldPurity: { type: Number, default: 92.5 },
       creditGrams: { type: Number, default: 0 },

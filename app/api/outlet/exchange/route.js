@@ -159,7 +159,11 @@ export async function POST(request) {
     let oldItem = null;
     let oldName = "";
     let oldSku = "";
-    let oldWeight = 0;
+    let oldWeight = 0; // asal wapis weight (credit isi par banta hai)
+    let billWeight = 0; // bill par likha weight
+    let actualReturnedWeight = 0;
+    let weightDifference = 0;
+    let weightDifferenceReason = "";
     let fullCredit = 0;
     // Purana item sirf bike hue maal me se aayega (sold piece select),
     // manual entry nahi hai.
@@ -204,7 +208,37 @@ export async function POST(request) {
       }
       oldName = oldItem.name;
       oldSku = oldItem.sku || "";
-      oldWeight = Number(oldItem.weight || 0);
+      billWeight = round3(Number(oldItem.weight || 0));
+      // Toota hua / hissa gayab item: salesperson tola hua asal weight
+      // daal sakta hai. Item phir bhi bike hue maal se hi chuna jata hai.
+      const rawActual = body.actualReturnedWeight;
+      actualReturnedWeight =
+        rawActual === undefined || rawActual === null || rawActual === ""
+          ? billWeight
+          : round3(Number(rawActual));
+      weightDifferenceReason = String(body.weightDifferenceReason || "")
+        .trim()
+        .slice(0, 500);
+      if (!Number.isFinite(actualReturnedWeight) || actualReturnedWeight <= 0) {
+        return error("Wapis item ka tola hua weight sahi daalo (0 se zyada).");
+      }
+      if (actualReturnedWeight > billWeight + 0.001) {
+        return error(
+          `Tola hua weight (${actualReturnedWeight.toFixed(3)}g) bill weight (${billWeight.toFixed(3)}g) se zyada hai — exchange nahi hoga. Weight dobara tolo, phir bhi zyada ho toh Mayank/admin se baat karo.`
+        );
+      }
+      weightDifference = round3(billWeight - actualReturnedWeight);
+      if (weightDifference > 0.001 && !weightDifferenceReason) {
+        return error(
+          "Weight bill se kam hai — wajah likho (toota hai / hissa gayab / lock missing jaisa). Bina wajah exchange nahi hoga."
+        );
+      }
+      if (mode === "seven_day" && weightDifference > 0.001) {
+        return error(
+          "Item toota hai ya weight kam hai — 7-day full exchange nahi lagega. 'Purana Silver Exchange' tab se karo, wahan tole hue weight par credit milega."
+        );
+      }
+      oldWeight = actualReturnedWeight;
       const itemsSum = (oldSale.items || []).reduce(
         (s, it) => s + Number(it.finalPrice || 0),
         0
@@ -231,7 +265,7 @@ export async function POST(request) {
       return error("Purane item ka weight sahi nahi hai.");
     }
     if (nonSilverWeight >= oldWeight) {
-      return error("Stones/non-silver weight kul weight se kam hona chahiye.");
+      return error("Stones/non-silver weight tole hue weight se kam hona chahiye.");
     }
 
     const { netSilverWeight, creditGrams } = calculateCreditGrams({
@@ -539,6 +573,10 @@ export async function POST(request) {
                   sku: oldSku,
                   batchId: oldItem.batchId || "",
                   weight: oldWeight,
+                  billWeight,
+                  actualReturnedWeight,
+                  weightDifference,
+                  weightDifferenceReason,
                   creditAmount:
                     mode === "seven_day" ? fullCredit : Math.round(creditValue),
                 },
@@ -593,6 +631,10 @@ export async function POST(request) {
                 mode,
                 oldItemName: oldName,
                 oldWeight,
+                billWeight,
+                actualReturnedWeight,
+                weightDifference,
+                weightDifferenceReason,
                 nonSilverWeight,
                 oldPurity,
                 creditGrams,
@@ -655,7 +697,7 @@ export async function POST(request) {
             labourPerGram: 0,
             actualAcquisitionCost: creditValue,
             calculatedSourceCost: creditValue,
-            reason: `Exchange old silver in ${entryNumber} (credit ${creditGrams}g pure)`,
+            reason: `Exchange old silver in ${entryNumber} (bill ${billWeight}g, tola hua ${actualReturnedWeight}g${weightDifference > 0.001 ? `, kam ${weightDifference}g: ${weightDifferenceReason}` : ""}, credit ${creditGrams}g pure)`,
             reference: entryNumber,
           },
         ],
@@ -681,6 +723,10 @@ export async function POST(request) {
             oldItemName: oldName,
             oldItemSku: oldSku,
             oldWeight,
+            billWeight,
+            actualReturnedWeight,
+            weightDifference,
+            weightDifferenceReason,
             nonSilverWeight,
             netSilverWeight,
             oldPurity,

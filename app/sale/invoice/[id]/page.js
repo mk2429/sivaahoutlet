@@ -569,8 +569,16 @@ function InvoiceContent() {
           >
             <b>EXCHANGE HISAAB ({sale.exchangeDetails.entryNumber})</b>
             <div>
-              Purana item: {sale.exchangeDetails.oldItemName} ·{" "}
-              {Number(sale.exchangeDetails.oldWeight || 0).toFixed(3)}g
+              Purana item: {sale.exchangeDetails.oldItemName} · bill weight{" "}
+              {Number(
+                sale.exchangeDetails.billWeight ||
+                  sale.exchangeDetails.oldWeight ||
+                  0
+              ).toFixed(3)}
+              g
+              {Number(sale.exchangeDetails.weightDifference || 0) > 0.001
+                ? ` · tola hua ${Number(sale.exchangeDetails.actualReturnedWeight || sale.exchangeDetails.oldWeight || 0).toFixed(3)}g (kam ${Number(sale.exchangeDetails.weightDifference).toFixed(3)}g${sale.exchangeDetails.weightDifferenceReason ? ` — ${sale.exchangeDetails.weightDifferenceReason}` : ""})`
+                : ""}
               {Number(sale.exchangeDetails.nonSilverWeight || 0) > 0
                 ? ` − non-silver ${Number(sale.exchangeDetails.nonSilverWeight).toFixed(3)}g`
                 : ""}{" "}
