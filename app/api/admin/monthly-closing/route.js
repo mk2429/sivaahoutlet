@@ -510,6 +510,18 @@ export async function GET(request) {
             // Due collection ka cash paymentHistory se aa gaya; ledger entry sirf audit hai.
             if (tx.type === "sale_collection") continue;
 
+            // Silver in-kind payment (account "Other", method Silver —
+            // stored entry par paymentMethod "Other" + silverGrams > 0
+            // hota hai): cash/bank ko haath nahi lagta, isliye founder
+            // ho ya outlet, unallocated me gin kar month close nahi
+            // rokega. Cash/bank balances bilkul nahi badalte.
+            if (
+                tx.account === "Other" &&
+                (Number(tx.silverGrams) > 0 || tx.paymentMethod === "Silver")
+            ) {
+                continue;
+            }
+
             // Founder-paid expense: outlet cash/bank untouched, founder payable.
             if (tx.account === "Founder" || tx.paymentSource === "founder") {
                 continue;
@@ -562,12 +574,18 @@ export async function GET(request) {
 
         // Ek hi profit definition (lib/profit.js): GST ke bina sales
         // - replacement cost - exchange reversal = gross profit.
+        // Other income reports jaisa hi profit me judta hai
+        // (profitTreatment "income" wali entries).
+        const otherIncomePaise = transactions
+            .filter((tx) => !tx.isVoided && tx.profitTreatment === "income")
+            .reduce((total, tx) => total + getAmountPaise(tx), 0);
         const monthProfit = profitSummary(sales, {
             expenses: paiseToRupees(
                 transactions
                     .filter((tx) => !tx.isVoided && tx.direction === "out" && tx.profitTreatment === "expense")
                     .reduce((total, tx) => total + getAmountPaise(tx), 0)
             ),
+            otherIncome: paiseToRupees(otherIncomePaise),
         });
         const salesRevenuePaise = moneyToPaise(monthProfit.salesExGst);
         const replacementCostPaise = monthProfit.replacementCost === null ? 0 : moneyToPaise(monthProfit.replacementCost);
@@ -604,7 +622,7 @@ export async function GET(request) {
         const profitDataComplete = replacementCostComplete && paymentDataComplete;
         const operatingMarginPaise = monthProfit.grossProfit === null ? null : moneyToPaise(monthProfit.grossProfit);
         const operatingProfitPaise = profitDataComplete && operatingMarginPaise !== null
-            ? operatingMarginPaise - operatingExpensesPaise
+            ? operatingMarginPaise + otherIncomePaise - operatingExpensesPaise
             : null;
 
         // ====================================================
@@ -823,6 +841,8 @@ export async function GET(request) {
             operatingExpenses: paiseToRupees(
                 operatingExpensesPaise
             ),
+
+            otherIncome: paiseToRupees(otherIncomePaise),
 
             operatingProfit:
                 operatingProfitPaise === null
@@ -1406,6 +1426,9 @@ export async function POST(request) {
 
                     operatingExpensesPaise:
                         nullableMoneyToPaise(profit.operatingExpenses),
+
+                    otherIncomePaise:
+                        nullableMoneyToPaise(profit.otherIncome),
 
                     setupCostsPaise: 0,
 

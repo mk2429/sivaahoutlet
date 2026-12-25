@@ -387,7 +387,9 @@ export async function GET(request) {
       expenses,
       otherIncome,
     });
-    const estimatedProductProfit = periodProfit.grossProfit ?? 0;
+    // Cost missing ho to profit null (incomplete) — 0 dikhana jhooth
+    // hai, andaza nahi lagate (lib/profit.js ka hi niyam).
+    const estimatedProductProfit = periodProfit.grossProfit;
     const salesWithUnknownCost = periodProfit.missingCostItems;
 
     const founderSummary = ["Mayank", "Krishna"].map(
@@ -499,8 +501,12 @@ export async function GET(request) {
         gstPayable: periodProfit.gstPayable,
         salesExGst: periodProfit.salesExGst,
 
-        estimatedOperatingResult:
-          (periodProfit.netProfit ?? 0) - refunds,
+        // Refund profit se nahi kat-ta: cancelled bill periodSales
+        // (sirf completed) me hai hi nahi, uska profit pehle se
+        // bahar hai — refund sirf cash wapas hai, dobara kaatna
+        // double-count hoga. Cost missing ho to yeh bhi null hai.
+        estimatedOperatingResult: periodProfit.netProfit,
+        profitComplete: periodProfit.complete,
 
         salesWithUnknownCost,
       },

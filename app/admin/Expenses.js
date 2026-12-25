@@ -114,7 +114,7 @@ function Metric({ label, value, note, color }) {
           overflowWrap: "anywhere",
         }}
       >
-        {money(value)}
+        {value == null ? "Incomplete" : money(value)}
       </div>
       {note && (
         <div style={{ color: "#6b7280", fontSize: 11, marginTop: 6 }}>
@@ -565,7 +565,11 @@ const saveTransaction = async (event) => {
                 <Metric
                   label="Gross Profit (excl. GST)"
                   value={summary.estimatedProductProfit}
-                  note="Sales excl. GST − replacement cost"
+                  note={
+                    summary.estimatedProductProfit == null
+                      ? "Incomplete — some sold items have no cost on record"
+                      : "Sales excl. GST − replacement cost"
+                  }
                   color={summary.estimatedProductProfit < 0 ? "#b91c1c" : "#166534"}
                 />
                 <Metric
@@ -576,7 +580,11 @@ const saveTransaction = async (event) => {
                 <Metric
                   label="Net Profit (before silver adjustment)"
                   value={summary.estimatedOperatingResult}
-                  note="Silver adjustment is included in monthly closing"
+                  note={
+                    summary.estimatedOperatingResult == null
+                      ? "Incomplete — some sold items have no cost on record"
+                      : "Silver adjustment is included in monthly closing"
+                  }
                   color={summary.estimatedOperatingResult < 0 ? "#b91c1c" : "#166534"}
                 />
               </div>

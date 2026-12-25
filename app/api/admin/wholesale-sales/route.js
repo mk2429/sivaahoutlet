@@ -11,6 +11,7 @@ import InvoiceCounter from "../../../models/InvoiceCounter";
 import JewelleryLedger from "../../../models/JewelleryLedger";
 import SilverRate from "../../../models/SilverRate";
 import { monthLockError } from "../../../../lib/month-lock";
+import { validatePaymentSummary } from "../../../../lib/payments";
 
 import {
   PACKAGING_COST,
@@ -301,71 +302,19 @@ export async function POST(request) {
       );
     }
 
-    // paymentSummary validation: method sirf asal payment methods
-    // (Split line nahi hota), har line > 0, kul jod = amountPaid, aur
-    // Split par kam se kam 2 alag methods ki lines. Ek hi method ki
-    // do lines method-wise jod di jati hain.
-    if (!Array.isArray(paymentSummary)) {
-      return error("Payment breakdown must be a list of payment lines.");
-    }
-    const lineMethods = ["Cash", "UPI", "Card", "Bank Transfer", "Other"];
-    const mergedSummary = new Map();
-    for (const line of paymentSummary) {
-      const method = String(line?.method || "").trim();
-      const amount = Number(line?.amount);
-      if (!lineMethods.includes(method)) {
-        return error(`Invalid payment method in breakdown: ${method || "(blank)"}.`);
-      }
-      if (!Number.isFinite(amount) || amount <= 0) {
-        return error("Every payment line must be greater than ₹0.");
-      }
-      mergedSummary.set(
-        method,
-        round2((mergedSummary.get(method) || 0) + amount)
-      );
-    }
-    let validPaymentSummary = [...mergedSummary.entries()].map(
-      ([method, amount]) => ({ method, amount })
-    );
-    if (validPaymentSummary.length > 0) {
-      const summaryTotal = round2(
-        validPaymentSummary.reduce((sum, line) => sum + line.amount, 0)
-      );
-      if (Math.abs(summaryTotal - paid) > 0.001) {
-        return error(
-          `Payment breakdown (₹${summaryTotal}) must equal amount received (₹${paid}).`
-        );
-      }
-      if (paymentMethod === "Split" && validPaymentSummary.length < 2) {
-        return error(
-          "Split payment needs at least two payment lines with different methods."
-        );
-      }
-      if (
-        validPaymentSummary.length > 1 &&
-        paymentMethod !== "Split"
-      ) {
-        return error(
-          "Payment breakdown has multiple methods — payment method must be Split."
-        );
-      }
-      if (
-        validPaymentSummary.length === 1 &&
-        paymentMethod !== "Split" &&
-        validPaymentSummary[0].method !== paymentMethod
-      ) {
-        return error(
-          "Payment breakdown method does not match the payment method."
-        );
-      }
-    } else if (paid > 0) {
-      if (paymentMethod === "Split") {
-        return error(
-          "Split payment needs a payment breakdown with at least two lines."
-        );
-      }
-      validPaymentSummary = [{ method: paymentMethod, amount: paid }];
-    }
+    // paymentSummary validation: lib/payments.js ke ek hi rules —
+    // retail/exchange bhi yahi use karte hain. Method sirf asal
+    // payment methods (Split line nahi hota), har line > 0, kul jod
+    // = amountPaid, Split par kam se kam 2 alag methods ki lines,
+    // method/summary mismatch reject. Ek hi method ki do lines
+    // method-wise jod di jati hain.
+    const paymentCheck = validatePaymentSummary({
+      paymentMethod,
+      paymentSummary,
+      amountPaid: paid,
+    });
+    if (paymentCheck.error) return error(paymentCheck.error);
+    const validPaymentSummary = paymentCheck.paymentSummary;
 
     const totalCostAtSale = round2(
       normalizedItems.reduce((sum, item) => sum + item.costAtSale, 0)

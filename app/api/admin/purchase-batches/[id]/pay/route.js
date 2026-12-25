@@ -169,10 +169,26 @@ export async function POST(request, { params }) {
       if (source === "founder") {
         const mayankPaise = Math.floor(amountPaise / 2);
         const krishnaPaise = amountPaise - mayankPaise;
-        for (const [person, paise] of [["Mayank", mayankPaise], ["Krishna", krishnaPaise]]) {
+        // Silver in-kind: har founder ke hisse ke gram hi uski capital
+        // entry par likho, stock-purchase route jaisa hi. Pehle dono
+        // halves aur supplier_payment — teeno par poore gram chadh
+        // jate the (triple record). Ab capital-in kul = poore gram,
+        // supplier-out = poore gram, paiso ki tarah.
+        const mayankGrams =
+          amountPaise > 0
+            ? Math.round(((silverGrams * mayankPaise) / amountPaise) * 1000000) /
+              1000000
+            : 0;
+        const krishnaGrams =
+          Math.round((silverGrams - mayankGrams) * 1000000) / 1000000;
+        for (const [person, paise, grams] of [
+          ["Mayank", mayankPaise, mayankGrams],
+          ["Krishna", krishnaPaise, krishnaGrams],
+        ]) {
           if (paise <= 0) continue;
           transactions.push({
             ...base,
+            silverGrams: grams,
             type: "capital_contribution",
             amount: paiseToRupees(paise),
             amountPaise: paise,

@@ -369,6 +369,7 @@ export default function SilverMatchingPage() {
       .filter(
         (item) =>
           item.rateAvailable &&
+          !item.closedMonth &&
           Number(item.replacementSilverRatePerGram) > 0
       )
       .map((item) => ({
@@ -896,6 +897,16 @@ export default function SilverMatchingPage() {
           </div>
         )}
 
+        {Number(summary.skippedClosedMonthReceipts || 0) > 0 && (
+          <div className="sm-alert warning">
+            {Number(summary.skippedClosedMonthReceipts)} receipt(s) (
+            {grams(summary.skippedClosedMonthGrams)}) are in closed
+            month(s) {(summary.closedMonths || []).join(", ")} — those
+            allocations will be skipped and reported, open-month
+            allocations will still confirm.
+          </div>
+        )}
+
         {(Number(summary.skippedSalesWithoutRate || 0) > 0 ||
           Number(summary.skippedReceiptsWithoutRate || 0) > 0) && (
           <div className="sm-alert warning">
@@ -915,6 +926,15 @@ export default function SilverMatchingPage() {
             adjustment {money(result.adjustment)} ·{" "}
             {grams(result.remainingUnmatchedGrams)} still
             unmatched.
+            {Number(result.skippedClosedMonthAllocations || 0) > 0 && (
+              <>
+                {" "}
+                {result.skippedClosedMonthAllocations} allocation(s) (
+                {grams(result.skippedClosedMonthGrams)}) in closed
+                month(s) {(result.skippedClosedMonths || []).join(", ")}{" "}
+                skipped, not confirmed.
+              </>
+            )}
           </div>
         )}
 

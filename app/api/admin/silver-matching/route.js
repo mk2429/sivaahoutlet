@@ -208,6 +208,26 @@ export async function GET() {
             });
         }
 
+        // Band mahine ki receipt ka match usi mahine me date hoga,
+        // isliye woh allocation confirm nahi ho sakta. Preview/simulation
+        // me use shamil mat karo (POST bhi use skip karke report karta
+        // hai) — warna preview woh grams dikhayega jo match honge hi nahi.
+        const closedMonthByKey = new Map();
+        for (const item of availableReplacementStock) {
+            const key = monthKeyForDate(item.receivedDate);
+            item.monthKey = key;
+            if (!closedMonthByKey.has(key)) {
+                closedMonthByKey.set(
+                    key,
+                    Boolean(await monthLockError(item.receivedDate))
+                );
+            }
+            item.closedMonth = closedMonthByKey.get(key);
+        }
+        const skippedClosedMonthReceipts = availableReplacementStock.filter(
+            (item) => item.closedMonth && item.rateAvailable
+        );
+
         // 5. Summary.
         const totalUnmatchedMilligrams = unmatchedSales.reduce(
             (sum, item) => sum + toMilligrams(item.remainingGrams),
@@ -241,7 +261,7 @@ export async function GET() {
                     remainingMg: toMilligrams(item.remainingGrams),
                 })),
             ...availableReplacementStock
-                .filter((item) => item.rateAvailable)
+                .filter((item) => item.rateAvailable && !item.closedMonth)
                 .map((item) => ({
                     type: "receipt",
                     date: new Date(item.receivedDate),
@@ -317,6 +337,18 @@ export async function GET() {
                 skippedReceiptsWithoutRate: availableReplacementStock.filter(
                     (item) => !item.rateAvailable
                 ).length,
+                skippedClosedMonthReceipts: skippedClosedMonthReceipts.length,
+                skippedClosedMonthGrams: fromMilligrams(
+                    skippedClosedMonthReceipts.reduce(
+                        (sum, item) => sum + toMilligrams(item.remainingGrams),
+                        0
+                    )
+                ),
+                closedMonths: [
+                    ...new Set(
+                        skippedClosedMonthReceipts.map((item) => item.monthKey)
+                    ),
+                ],
                 insufficientReplacementStock:
                     simulatedRemainingMilligrams > 0,
             },
@@ -555,97 +587,140 @@ export async function POST() {
             });
 
             // 5. FIFO allocation.
-            const unmatchedQueue = [];
-            const allocations = [];
-
-            let matchedTotalMg = 0;
-            let adjustmentTotalPaise = 0;
-
+            // Month-lock: match receipt ki date (matchDate) par date
+            // hota hai aur monthly closing use usi mahine me ginata
+            // hai, isliye band mahine me allocation confirm nahi ho
+            // sakta. Pehle poori run hi reject ho jati thi — ek band
+            // mahine ki receipt saari matching rok deti thi (deadlock).
+            // Ab: band mahine wali allocations skip + report hoti hain,
+            // khule mahine wali confirm hoti hain. Band receipt queue
+            // ke grams bhi nahi khaati, taaki baad ki khuli receipt
+            // usi sale ko match kar sake. (Sale ka mahina lock nahi
+            // hai: purani sale ko current receipt se match karna hi
+            // normal flow hai.)
+            const lockByMonth = new Map();
             for (const event of events) {
-                if (event.type === "sale") {
-                    unmatchedQueue.push(event);
-                    continue;
-                }
-
-                // A receipt can only replace silver already sold.
-                let receiptRemainingMg = event.remainingMg;
-
-                while (
-                    receiptRemainingMg > 0 &&
-                    unmatchedQueue.length > 0
-                ) {
-                    const saleEvent = unmatchedQueue[0];
-
-                    const matchedMg = Math.min(
-                        saleEvent.remainingMg,
-                        receiptRemainingMg
+                if (event.type !== "receipt") continue;
+                const key = monthKeyForDate(event.date);
+                event.monthKey = key;
+                if (!lockByMonth.has(key)) {
+                    lockByMonth.set(
+                        key,
+                        Boolean(
+                            await monthLockError(event.date, { session })
+                        )
                     );
+                }
+                event.closedMonth = lockByMonth.get(key);
+            }
 
-                    if (matchedMg <= 0) {
-                        unmatchedQueue.shift();
+            function runFifo(includeClosedMonthReceipts) {
+                const queue = [];
+                const fifoAllocations = [];
+                let fifoMatchedMg = 0;
+                let fifoAdjustmentPaise = 0;
+
+                for (const original of events) {
+                    // Har run ke liye taaza copy — pehli (report wali)
+                    // run dusri (confirm wali) run ke grams na khaye.
+                    const event = { ...original };
+                    if (event.type === "sale") {
+                        queue.push(event);
+                        continue;
+                    }
+                    if (event.closedMonth && !includeClosedMonthReceipts) {
                         continue;
                     }
 
-                    const saleRate = Number(
-                        saleEvent.sale.silverRateAtSale
-                    );
+                    // A receipt can only replace silver already sold.
+                    let receiptRemainingMg = event.remainingMg;
 
-                    const replacementRate = event.rate;
+                    while (
+                        receiptRemainingMg > 0 &&
+                        queue.length > 0
+                    ) {
+                        const saleEvent = queue[0];
 
-                    // mg × rupees/gram ÷ 10 = paise
-                    const adjustmentPaise = Math.round(
-                        (matchedMg * (saleRate - replacementRate)) / 10
-                    );
+                        const matchedMg = Math.min(
+                            saleEvent.remainingMg,
+                            receiptRemainingMg
+                        );
 
-                    const matchedGrams = Number(
-                        (matchedMg / 1000).toFixed(3)
-                    );
+                        if (matchedMg <= 0) {
+                            queue.shift();
+                            continue;
+                        }
 
-                    allocations.push({
-                        saleId: saleEvent.sale._id,
-                        pieceId: saleEvent.entry.pieceId,
-                        saleLedgerEntryId: saleEvent.entry._id,
-                        replacementLedgerEntryId: event.entry._id,
-                        matchedGrams,
-                        saleSilverRatePerGram: saleRate,
-                        replacementSilverRatePerGram:
-                            replacementRate,
-                        adjustmentPaise,
-                        matchDate: event.date,
-                        status: "confirmed",
-                        createdBy: "admin",
-                        notes: "Automatic FIFO matching (same-day receipts eligible)",
-                    });
+                        const saleRate = Number(
+                            saleEvent.sale.silverRateAtSale
+                        );
 
-                    saleEvent.remainingMg -= matchedMg;
-                    receiptRemainingMg -= matchedMg;
+                        const replacementRate = event.rate;
 
-                    matchedTotalMg += matchedMg;
-                    adjustmentTotalPaise += adjustmentPaise;
+                        // mg × rupees/gram ÷ 10 = paise
+                        const adjustmentPaise = Math.round(
+                            (matchedMg * (saleRate - replacementRate)) / 10
+                        );
 
-                    if (saleEvent.remainingMg === 0) {
-                        unmatchedQueue.shift();
+                        const matchedGrams = Number(
+                            (matchedMg / 1000).toFixed(3)
+                        );
+
+                        fifoAllocations.push({
+                            saleId: saleEvent.sale._id,
+                            pieceId: saleEvent.entry.pieceId,
+                            saleLedgerEntryId: saleEvent.entry._id,
+                            replacementLedgerEntryId: event.entry._id,
+                            matchedGrams,
+                            saleSilverRatePerGram: saleRate,
+                            replacementSilverRatePerGram:
+                                replacementRate,
+                            adjustmentPaise,
+                            matchDate: event.date,
+                            monthKey: event.monthKey,
+                            closedMonth: Boolean(event.closedMonth),
+                            status: "confirmed",
+                            createdBy: "admin",
+                            notes: "Automatic FIFO matching (same-day receipts eligible)",
+                        });
+
+                        saleEvent.remainingMg -= matchedMg;
+                        receiptRemainingMg -= matchedMg;
+
+                        fifoMatchedMg += matchedMg;
+                        fifoAdjustmentPaise += adjustmentPaise;
+
+                        if (saleEvent.remainingMg === 0) {
+                            queue.shift();
+                        }
                     }
                 }
+
+                return {
+                    allocations: fifoAllocations,
+                    matchedTotalMg: fifoMatchedMg,
+                    adjustmentTotalPaise: fifoAdjustmentPaise,
+                    remainingUnmatchedMg: queue.reduce(
+                        (sum, item) => sum + item.remainingMg,
+                        0
+                    ),
+                };
             }
 
-            // Month-lock: a match is dated by its receipt (matchDate) and
-            // monthly closing counts it in that month, so no allocation may
-            // land in a closed month. Whole run is rejected atomically —
-            // no partial matching. (Sale month is not locked: matching an
-            // old sale with a current receipt is the normal flow.)
-            const checkedMonths = new Set();
-            for (const allocation of allocations) {
-                const key = monthKeyForDate(allocation.matchDate);
-                if (!key || checkedMonths.has(key)) continue;
-                checkedMonths.add(key);
-                const lockError = await monthLockError(allocation.matchDate, { session });
-                if (lockError) {
-                    const err = new Error(lockError);
-                    err.status = 409;
-                    throw err;
-                }
-            }
+            // Report ke liye: band mahine ki receipt hoti to kaunsi
+            // allocations banti. Confirm ke liye band receipts hata
+            // kar dobara FIFO — khule mahine wali allocations banti
+            // hain, chahe unki pairing report wali run se alag ho.
+            const skippedClosedMonthAllocations = runFifo(true)
+                .allocations.filter((allocation) => allocation.closedMonth);
+            const confirmedRun = runFifo(false);
+            const allocations = confirmedRun.allocations.map(
+                ({ monthKey, closedMonth, ...allocation }) => allocation
+            );
+            const matchedTotalMg = confirmedRun.matchedTotalMg;
+            const adjustmentTotalPaise = confirmedRun.adjustmentTotalPaise;
+            const remainingUnmatchedMg =
+                confirmedRun.remainingUnmatchedMg;
 
             // 6. Save all allocations atomically.
 if (allocations.length > 0) {
@@ -727,12 +802,6 @@ if (allocations.length > 0) {
 }
 
 
-            const remainingUnmatchedMg =
-                unmatchedQueue.reduce(
-                    (sum, item) => sum + item.remainingMg,
-                    0
-                );
-
             result = {
                 createdMatches: allocations.length,
                 matchedGrams: Number(
@@ -746,6 +815,45 @@ if (allocations.length > 0) {
                 ),
                 skippedSalesWithoutRate: skippedSales,
                 skippedReceiptsWithoutRate: skippedReceipts,
+                skippedClosedMonthAllocations:
+                    skippedClosedMonthAllocations.length,
+                skippedClosedMonthGrams: Number(
+                    skippedClosedMonthAllocations
+                        .reduce(
+                            (sum, item) => sum + item.matchedGrams,
+                            0
+                        )
+                        .toFixed(3)
+                ),
+                skippedClosedMonths: [
+                    ...new Set(
+                        skippedClosedMonthAllocations.map(
+                            (item) => item.monthKey
+                        )
+                    ),
+                ],
+                skippedClosedMonth: skippedClosedMonthAllocations.map(
+                    (item) => ({
+                        saleId: String(item.saleId),
+                        pieceId: String(item.pieceId),
+                        saleLedgerEntryId: String(
+                            item.saleLedgerEntryId
+                        ),
+                        replacementLedgerEntryId: String(
+                            item.replacementLedgerEntryId
+                        ),
+                        matchedGrams: item.matchedGrams,
+                        saleRate: item.saleSilverRatePerGram,
+                        replacementRate:
+                            item.replacementSilverRatePerGram,
+                        adjustment: Number(
+                            (item.adjustmentPaise / 100).toFixed(2)
+                        ),
+                        matchDate: item.matchDate,
+                        monthKey: item.monthKey,
+                        reason: `Month ${item.monthKey} is closed — allocation skipped, not confirmed.`,
+                    })
+                ),
                 allocations: allocations.map((item) => ({
                     saleId: String(item.saleId),
                     pieceId: String(item.pieceId),
@@ -769,7 +877,10 @@ if (allocations.length > 0) {
 
         return NextResponse.json({
             success: true,
-            message: "FIFO silver matching completed.",
+            message:
+                result?.skippedClosedMonthAllocations > 0
+                    ? `FIFO silver matching completed. ${result.skippedClosedMonthAllocations} allocation(s) (${result.skippedClosedMonthGrams}g) in closed month(s) ${result.skippedClosedMonths.join(", ")} were skipped and not confirmed.`
+                    : "FIFO silver matching completed.",
             result,
         });
     } catch (e) {

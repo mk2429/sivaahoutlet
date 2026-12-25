@@ -502,6 +502,7 @@ setPhysicalBank(
                             <Metric label="SALES (EXCL. GST)" value={money(profit.salesExGst)} />
                             <Metric label="MONEY COLLECTED" value={money(movement.salesCollected)} />
                             <Metric label="EXPENSES" value={money(profit.operatingExpenses)} />
+                            <Metric label="OTHER INCOME" value={money(profit.otherIncome)} />
                             <Metric label="NET PROFIT (CONFIRMED, EXCL. GST)" value={money(confirmedProfit)} />
                             <Metric label="SILVER MATCHING +/-" value={money(silverAdjustment.confirmed)} />
                             <Metric label="CASH IN HAND" value={money(preview.closing?.cash)} />

@@ -12,6 +12,8 @@ import JewelleryLedger from "../../../models/JewelleryLedger";
 import { monthLockError } from "../../../../lib/month-lock";
 import { discountSkuMatches, isDiscountExpired } from "../../../../lib/discount";
 import { resolveSalesperson } from "@/lib/salesperson";
+import { isWithinSevenDays } from "@/lib/exchange";
+import { validatePaymentSummary } from "@/lib/payments";
 
 import {
   PACKAGING_COST,
@@ -194,9 +196,6 @@ export async function POST(request) {
     // 2. Validate returned/replaced pieces (unworn items sold in last 7 days)
     const validatedReplacements = [];
     const seenReturnedPieces = new Set();
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    sevenDaysAgo.setHours(0, 0, 0, 0);
 
     if (
       Array.isArray(requestedReplacements) &&
@@ -239,7 +238,8 @@ export async function POST(request) {
           );
         }
 
-        if (new Date(oldSale.createdAt) < sevenDaysAgo) {
+        // IST calendar seema — lib/exchange.js ka ek hi niyam.
+        if (!isWithinSevenDays(oldSale.createdAt)) {
           return error(
             `Invoice ${oldSale.billNumber} is older than 7 days and cannot be replaced.`
           );
@@ -469,27 +469,16 @@ export async function POST(request) {
       );
     }
 
-    const validPaymentSummary = Array.isArray(paymentSummary)
-      ? paymentSummary
-      : [];
-
-    const paymentTotal = validPaymentSummary.reduce(
-      (sum, line) => sum + Number(line.amount || 0),
-      0
-    );
-
-    if (
-      validPaymentSummary.length &&
-      (validPaymentSummary.some(
-        (line) =>
-          !allowedMethods.includes(line.method) ||
-          !Number.isFinite(Number(line.amount)) ||
-          Number(line.amount) < 0
-      ) ||
-        Math.abs(round2(paymentTotal) - paid) > 0.001)
-    ) {
-      return error("Payment breakdown must equal the amount received.");
-    }
+    // Wholesale wale hi payment rules (lib/payments.js): method/summary
+    // consistency, Split par >= 2 lines, zero/negative/non-array
+    // reject, koi silent method conversion nahi.
+    const paymentCheck = validatePaymentSummary({
+      paymentMethod,
+      paymentSummary,
+      amountPaid: paid,
+    });
+    if (paymentCheck.error) return error(paymentCheck.error);
+    const validPaymentSummary = paymentCheck.paymentSummary;
 
     for (const item of normalizedItems) {
       // Profit GST ke bina — GST sarkar ko dena hai, munafa nahi.
@@ -654,12 +643,12 @@ export async function POST(request) {
             balance: round2(payableAfterAdjustments - paid),
             paymentMethod,
             paymentSummary: validPaymentSummary,
-            paymentHistory: (validPaymentSummary.length
-              ? validPaymentSummary
-              : paid > 0
-                ? [{ method: paymentMethod === "Split" ? "Other" : paymentMethod, amount: paid }]
-                : []
-            ).map((l) => ({ method: l.method, amount: Number(l.amount), date: new Date(), kind: "initial" })),
+            paymentHistory: validPaymentSummary.map((l) => ({
+              method: l.method,
+              amount: Number(l.amount),
+              date: new Date(),
+              kind: "initial",
+            })),
             ...salesperson,
             status: "completed",
           },

@@ -20,6 +20,7 @@ import ExchangeEntry from "@/app/models/ExchangeEntry";
 import Discount from "@/app/models/Discount";
 import { discountSkuMatches, isDiscountExpired } from "@/lib/discount";
 import { resolveSalesperson } from "@/lib/salesperson";
+import { validatePaymentSummary } from "@/lib/payments";
 
 // Salesperson sale dashboard (/sale) se chalta hai, outlet PIN auth ke saath.
 // Admin me sirf history hai (/admin/exchange), action wahan nahi hota.
@@ -143,10 +144,11 @@ export async function POST(request) {
     if (!["seven_day", "lifetime_exchange"].includes(mode)) {
       return error("Select a mode: 7-day replace or old silver exchange.");
     }
-    const allowedMethods = ["Cash", "UPI", "Card", "Bank Transfer", "Other"];
-    let paymentMethod = [...allowedMethods, "Split"].includes(body.paymentMethod)
-      ? body.paymentMethod
-      : "Cash";
+    // Galat paymentMethod chup-chaap Cash nahi banta — neeche
+    // validatePaymentSummary (wholesale wale rules) use reject karega.
+    // Method bheja hi na ho to purana default Cash hai.
+    const paymentMethod =
+      body.paymentMethod === undefined ? "Cash" : body.paymentMethod;
     if (!body.salespersonId && !String(body.salespersonName || "").trim()) {
       return error("Please select a salesperson.");
     }
@@ -367,14 +369,19 @@ export async function POST(request) {
         batch,
         weight: Number(piece.weight),
         listPrice: pricing.sp,
-        finalPrice: pricing.spAfterDiscount ?? pricing.sp,
+        // Koi automatic 20% off nahi (spAfterDiscount): keemat list
+        // price hai, discount sirf chuna hua discountId lagega —
+        // lifetime aur normal sale jaisa hi, dono modes me.
+        finalPrice: pricing.sp,
         costAtSale: pricing.cpToday,
         actualAcquisitionCost: piece.actualAcquisitionCost ?? null,
         calculatedSourceCost: piece.calculatedSourceCost ?? pricing.cpSource,
       };
 
-      if (mode === "lifetime_exchange") {
-        // Discount: normal sale / 7-Day jaisi hi eligibility aur 15% cap.
+      // Discount: dono modes me normal sale jaisi hi eligibility aur
+      // 15% cap, sirf chuna hua discountId. Seven-day par bhi koi
+      // automatic discount nahi lagta.
+      {
         if (body.discountId) {
           if (!mongoose.Types.ObjectId.isValid(body.discountId)) {
             return error("Invalid discount.");
@@ -413,6 +420,12 @@ export async function POST(request) {
             Math.min(raw, newPieceInfo.listPrice * 0.15)
           );
         }
+        newPieceInfo.finalPrice = round2(
+          newPieceInfo.listPrice - discountAmount
+        );
+      }
+
+      if (mode === "lifetime_exchange") {
         // Order: Subtotal - Discount - Old Item Value - Wallet = Payable
         calc = calculateLifetimeExchange({
           creditGrams,
@@ -461,41 +474,16 @@ export async function POST(request) {
     ) {
       return error(`Amount received must be a whole rupee between ₹0 and ₹${payable}.`);
     }
-    // Split payment: normal sale jaisa hi paymentSummary.
-    const paymentSummary = Array.isArray(body.paymentSummary)
-      ? body.paymentSummary
-          .map((line) => ({
-            method: line?.method,
-            amount: Math.round(Number(line?.amount || 0)),
-          }))
-          .filter((line) => line.amount > 0)
-      : [];
-    const paymentTotal = paymentSummary.reduce(
-      (sum, line) => sum + line.amount,
-      0
-    );
-    if (
-      paymentSummary.some(
-        (line) =>
-          !allowedMethods.includes(line.method) ||
-          !Number.isFinite(line.amount) ||
-          line.amount < 0
-      ) ||
-      (paymentSummary.length > 0 && paymentTotal !== amountPaid)
-    ) {
-      return error("Payment breakdown must equal the amount received.");
-    }
-    if (!paymentSummary.length && amountPaid > 0) {
-      paymentSummary.push({
-        method: allowedMethods.includes(paymentMethod) ? paymentMethod : "Cash",
-        amount: amountPaid,
-      });
-    }
-    const distinctMethods = [...new Set(paymentSummary.map((l) => l.method))];
-    paymentMethod =
-      distinctMethods.length > 1
-        ? "Split"
-        : distinctMethods[0] || paymentMethod;
+    // Split payment: wholesale wale hi rules (lib/payments.js) —
+    // method/summary consistency, Split par >= 2 lines, zero/negative/
+    // non-array reject, koi silent method conversion nahi.
+    const paymentCheck = validatePaymentSummary({
+      paymentMethod,
+      paymentSummary: body.paymentSummary,
+      amountPaid,
+    });
+    if (paymentCheck.error) return error(paymentCheck.error);
+    const paymentSummary = paymentCheck.paymentSummary;
 
     const gstRate = Number(process.env.GST_RATE || 3);
     session = await mongoose.startSession();
@@ -506,7 +494,10 @@ export async function POST(request) {
       const entryNumber = await generateEntryNumber(session);
       const now = new Date();
 
-      // A. Purana piece exchange stock me (returned — naya keh kar nahi bikega)
+      // A. Purana piece wapas stock me. Seven-day: bina pehna item hai,
+      // seedha inStock (normal sale replacement jaisa) — dobara bikega.
+      // Lifetime: purana silver hai, returned rahega, naya keh kar
+      // nahi bikega.
       let exchangeStockProductId = null;
       let exchangeStockPieceId = null;
       if (oldSource === "bill") {
@@ -515,7 +506,12 @@ export async function POST(request) {
             _id: oldItem.productId,
             pieces: { $elemMatch: { _id: oldItem.pieceId, status: "sold" } },
           },
-          { $set: { "pieces.$.status": "returned" } },
+          {
+            $set: {
+              "pieces.$.status":
+                mode === "seven_day" ? "inStock" : "returned",
+            },
+          },
           { session }
         );
         if (upd.modifiedCount !== 1) {
@@ -675,14 +671,8 @@ export async function POST(request) {
                   hsnCode: "7113",
                   weight: newPieceInfo.weight,
                   listPrice: newPieceInfo.listPrice,
-                  discountAmount:
-                    mode === "lifetime_exchange"
-                      ? discountAmount
-                      : round2(newPieceInfo.listPrice - newPieceInfo.finalPrice),
-                  finalPrice:
-                    mode === "lifetime_exchange"
-                      ? calc.newItemPrice
-                      : newPieceInfo.finalPrice,
+                  discountAmount,
+                  finalPrice: newPieceInfo.finalPrice,
                   actualAcquisitionCost: newPieceInfo.actualAcquisitionCost,
                   calculatedSourceCost: newPieceInfo.calculatedSourceCost,
                   replacementCostAtSale: itemCostForReport,
@@ -725,10 +715,7 @@ export async function POST(request) {
                   }
                 : undefined,
               grossAmount: newPieceInfo.listPrice,
-              discountAmount:
-                mode === "lifetime_exchange"
-                  ? discountAmount
-                  : round2(newPieceInfo.listPrice - newPieceInfo.finalPrice),
+              discountAmount,
               netAmount,
               totalCostAtSale: itemCostForReport,
               profitBasis: "ex_gst",
@@ -771,13 +758,13 @@ export async function POST(request) {
                 walletGramsUsed,
                 walletGramsCredited,
                 silverRate,
-                subtotal: calc?.subtotal || 0,
-                discountAmount: mode === "lifetime_exchange" ? discountAmount : 0,
-                newItemPrice: calc?.newItemPrice || 0,
+                subtotal: newPieceInfo.listPrice,
+                discountAmount,
+                newItemPrice: newPieceInfo.finalPrice,
                 creditValue: mode === "lifetime_exchange" ? creditValue : 0,
                 walletCreditValue: calc?.walletCreditValue || 0,
                 walletRupeesUsed,
-                surplusRupees: calc?.surplusRupees || 0,
+                surplusRupees: walletRupeesCredited,
               },
               status: "completed",
             },
@@ -825,12 +812,17 @@ export async function POST(request) {
             billNumber: savedSale?.billNumber || entryNumber,
             sku: oldSku,
             productName: oldName,
-            weight: oldWeight,
+            // Lifetime: ledger me net silver (tola hua − stone/non-silver)
+            // aata hai, gross nahi — stone ka weight silver hisaab me
+            // nahi ginna. Seven-day: poora piece inStock wapas gaya,
+            // isliye poora weight.
+            weight:
+              mode === "lifetime_exchange" ? netSilverWeight : oldWeight,
             sourceSilverRate: silverRate,
             labourPerGram: 0,
             actualAcquisitionCost: creditValue,
             calculatedSourceCost: creditValue,
-            reason: `Exchange old silver in ${entryNumber} (bill ${billWeight}g, weighed ${actualReturnedWeight}g${weightDifference > 0.001 ? `, less ${weightDifference}g: ${weightDifferenceReason}` : ""}, credit ${creditGrams}g pure)`,
+            reason: `Exchange old silver in ${entryNumber} (bill ${billWeight}g, weighed ${actualReturnedWeight}g${weightDifference > 0.001 ? `, less ${weightDifference}g: ${weightDifferenceReason}` : ""}${nonSilverWeight > 0 ? `, non-silver ${nonSilverWeight}g, net silver ${netSilverWeight}g` : ""}, credit ${creditGrams}g pure)`,
             reference: entryNumber,
           },
         ],
@@ -876,22 +868,21 @@ export async function POST(request) {
             newBillNumber: savedSale?.billNumber || "",
             newItemName: newPieceInfo?.product?.name || "",
             newItemWeight: newPieceInfo?.weight || 0,
-            subtotal: calc?.subtotal || 0,
+            subtotal: newPieceInfo?.listPrice || 0,
             discountId: discount?._id || null,
             discountName: discount?.name || "",
-            discountAmount: mode === "lifetime_exchange" ? discountAmount : 0,
+            discountAmount,
             walletRupeesUsed,
-            newItemPrice: calc?.newItemPrice || 0,
+            newItemPrice: newPieceInfo?.finalPrice || 0,
             walletCreditValue: calc?.walletCreditValue || 0,
-            surplusRupees: calc?.surplusRupees || 0,
-            payableExGst:
-              mode === "lifetime_exchange"
-                ? round2(calc.newItemPrice / (1 + gstRate / 100))
-                : 0,
-            gstAmount:
-              mode === "lifetime_exchange"
-                ? round2(calc.newItemPrice - calc.newItemPrice / (1 + gstRate / 100))
-                : 0,
+            surplusRupees: walletRupeesCredited,
+            payableExGst: round2(
+              (newPieceInfo?.finalPrice || 0) / (1 + gstRate / 100)
+            ),
+            gstAmount: round2(
+              (newPieceInfo?.finalPrice || 0) -
+                (newPieceInfo?.finalPrice || 0) / (1 + gstRate / 100)
+            ),
             payableByCustomer: payable,
             amountPaidByCustomer: amountPaid,
             paymentMethod,

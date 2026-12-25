@@ -428,7 +428,7 @@ export default function FinancialDashboard() {
 
           <Section
             title="2. Profit calculation"
-            subtitle="One definition: Sales (excl. GST) − Replacement cost − Exchange reversal + Silver adjustment − Expenses = Net profit. GST payable is excluded from profit."
+            subtitle="One definition: Sales (excl. GST) − Replacement cost − Exchange reversal + Other income + Silver adjustment − Expenses = Net profit. GST payable is excluded from profit."
           >
             <div style={styles.profitGrid}>
               <div style={styles.profitPanel}>
@@ -443,8 +443,13 @@ export default function FinancialDashboard() {
                 </div>
 
                 <div style={{ ...styles.profitLine, ...styles.subtotal }}>
-                  <span>Gross profit (before expenses and silver adjustment)</span>
+                  <span>Gross profit (before other income, expenses and silver adjustment)</span>
                   <strong>{money(profit.operatingMargin)}</strong>
+                </div>
+
+                <div style={styles.profitLine}>
+                  <span>Add: other income</span>
+                  <strong>{money(profit.otherIncome)}</strong>
                 </div>
 
                 <div style={styles.profitLine}>
