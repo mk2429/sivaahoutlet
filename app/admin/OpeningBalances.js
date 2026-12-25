@@ -7,6 +7,11 @@ const EMPTY_FORM = {
   cash: "0",
   bank: "0",
   supplierDues: "0",
+  supplierName: "Mayank (Supplier)",
+  supplierSilverGrams: "0",
+  supplierSilverValue: "0",
+  supplierLabour: "0",
+  customerDues: "0",
   gstPayable: "0",
   customerAdvances: "0",
   physicalSilverGrams: "0",
@@ -27,14 +32,18 @@ const EMPTY_FORM = {
       notes: "",
     },
   ],
-  verificationNotes: "TEST DATA ONLY",
+  verificationNotes: "",
   sourceReferences: [],
 };
 
 const moneyFields = [
   ["cash", "Opening Cash (₹)"],
   ["bank", "Opening Bank Balance (₹)"],
-  ["supplierDues", "Supplier Dues (₹)"],
+  ["supplierDues", "Supplier Dues — other (₹)"],
+  ["supplierSilverGrams", "Krishna to Mayank (Supplier) — Silver (grams)"],
+  ["supplierSilverValue", "Krishna to Mayank (Supplier) — Silver value (₹)"],
+  ["supplierLabour", "Krishna to Mayank (Supplier) — Labour (₹)"],
+  ["customerDues", "Customer Dues receivable (₹)"],
   ["gstPayable", "GST Payable (₹)"],
   ["customerAdvances", "Customer Advances (₹)"],
 ];
@@ -46,7 +55,7 @@ function Field({ label, value, onChange, disabled = false }) {
       <input
         type="number"
         min="0"
-        step="0.01"
+        step="any"
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
@@ -94,9 +103,12 @@ export default function OpeningBalances() {
         setForm({
           cash: String(data.cash ?? data.cashPaise / 100 ?? 0),
           bank: String(data.bank ?? data.bankPaise / 100 ?? 0),
-          supplierDues: String(
-            data.supplierDues ?? data.supplierDuesPaise / 100 ?? 0
-          ),
+          supplierDues: String(data.supplierDues ?? 0),
+          supplierName: data.supplierName || "Mayank (Supplier)",
+          supplierSilverGrams: String(data.supplierSilverGrams ?? 0),
+          supplierSilverValue: String(data.supplierSilverValue ?? 0),
+          supplierLabour: String(data.supplierLabour ?? 0),
+          customerDues: String(data.customerDues ?? 0),
           gstPayable: String(
             data.gstPayable ?? data.gstPayablePaise / 100 ?? 0
           ),
@@ -164,6 +176,10 @@ export default function OpeningBalances() {
         cash: Number(form.cash),
         bank: Number(form.bank),
         supplierDues: Number(form.supplierDues),
+        supplierSilverGrams: Number(form.supplierSilverGrams),
+        supplierSilverValue: Number(form.supplierSilverValue),
+        supplierLabour: Number(form.supplierLabour),
+        customerDues: Number(form.customerDues),
         gstPayable: Number(form.gstPayable),
         customerAdvances: Number(form.customerAdvances),
         physicalSilverGrams: Number(form.physicalSilverGrams),
@@ -255,7 +271,7 @@ export default function OpeningBalances() {
           Opening Balances
         </h2>
         <p style={{ color: "#666", lineHeight: 1.6 }}>
-          Starting position for the new financial books from 27 October 2026.
+          Live opening position on the books start date. Earlier founder expenses go in Founder loan outstanding; Krishna’s unpaid supplier half-share goes in the supplier silver/labour fields. Do not enter earlier expenses again as new transactions.
         </p>
       </div>
 
@@ -270,12 +286,12 @@ export default function OpeningBalances() {
           {verified ? "Verified balances" :
             status === "loading" ? "Loading..." :
             status === "error" ? "Unable to load balances" :
-            status === "not_started" ? "Not started" : "Draft / Testing Mode"}
+            status === "not_started" ? "Not started" : "Draft"}
         </strong>
         <p style={{ margin: "6px 0 0", fontSize: 13, lineHeight: 1.5 }}>
           {verified
             ? "Editing is disabled. A separate audited correction workflow is required."
-            : "You can change these figures while they are a draft. Do not treat test figures as actual financial results."}
+            : "You can change these figures while they are a draft. Verify only after cash, bank, stock and payables are checked."}
         </p>
       </div>
 

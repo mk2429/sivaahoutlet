@@ -1,5 +1,6 @@
 
 import mongoose from "mongoose";
+import { CUTOVER_DATE } from "../../lib/books";
 
 const FounderBalanceSchema = new mongoose.Schema(
   {
@@ -45,9 +46,7 @@ const OutletOpeningBalanceSchema = new mongoose.Schema(
     effectiveDate: {
       type: Date,
       required: true,
-      default: () => new Date(
-        "2026-10-27T00:00:00.000+05:30"
-      ),
+      default: () => new Date(CUTOVER_DATE),
     },
 
     currency: {
@@ -87,6 +86,24 @@ const OutletOpeningBalanceSchema = new mongoose.Schema(
         validator: Number.isSafeInteger,
         message: "Supplier dues must be whole paise.",
       },
+    },
+
+    // Krishna's unpaid half-share payable to Mayank as supplier for
+    // goods supplied before cutover. Silver is kept in grams (rate-proof)
+    // and labour in cash, exactly how the partners settle.
+    supplierName: { type: String, trim: true, default: "Mayank (Supplier)" },
+    supplierSilverGrams: { type: Number, required: true, min: 0, default: 0 },
+    supplierSilverPaise: {
+      type: Number, required: true, min: 0, default: 0,
+      validate: { validator: Number.isSafeInteger, message: "Supplier silver value must be whole paise." },
+    },
+    supplierLabourPaise: {
+      type: Number, required: true, min: 0, default: 0,
+      validate: { validator: Number.isSafeInteger, message: "Supplier labour must be whole paise." },
+    },
+    customerDuesPaise: {
+      type: Number, required: true, min: 0, default: 0,
+      validate: { validator: Number.isSafeInteger, message: "Customer dues must be whole paise." },
     },
 
     gstPayablePaise: {

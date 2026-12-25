@@ -4,12 +4,15 @@ import { cookies } from "next/headers";
 import connectDB from "../../../../lib/db";
 import { verifyAdminToken } from "../../../../lib/admin-auth";
 import OutletTransaction from "../../../models/OutletTransaction";
+import OutletOpeningBalance from "../../../models/OutletOpeningBalance";
+import OutletPurchase from "../../../models/OutletPurchase";
+import { CUTOVER_DATE, CUTOVER_DATE_TEXT, supplierPayableSummary } from "../../../../lib/books";
 import Sale from "../../../models/Sale";
 import { monthLockError } from "../../../../lib/month-lock";
 import { profitSummary } from "../../../../lib/profit";
 import { paymentLines, paymentsInPeriod, collectionTotals as datedCollectionTotals } from "../../../../lib/payments";
 
-const BOOKS_START_DATE = new Date("2026-10-27T00:00:00.000+05:30");
+const BOOKS_START_DATE = CUTOVER_DATE;
 
 const TYPES = {
   expense: { direction: "out", treatment: "expense" },
@@ -290,18 +293,35 @@ export async function GET(request) {
 
       // Cash ke liye cancelled bills bhi: unki collection aayi thi,
       // refund ledger entry se wapas jayegi — net zero, audit saaf.
+      // November bill ki December due-collection bhi cash me aayegi;
+      // paymentsInPeriod date se filter karta hai, Nov collection nahi.
       Sale.find({
-        createdAt: {
-          $gte: BOOKS_START_DATE,
-        },
+        $or: [
+          { createdAt: { $gte: BOOKS_START_DATE } },
+          { "paymentHistory.date": { $gte: BOOKS_START_DATE } },
+        ],
       }).lean(),
     ]);
+
+    const [openingSnapshot, supplierPurchases] = await Promise.all([
+      OutletOpeningBalance.findOne({ effectiveDate: CUTOVER_DATE }).lean(),
+      OutletPurchase.find({
+        isVoided: { $ne: true },
+        status: "received",
+        purchaseDate: { $gte: CUTOVER_DATE },
+      }).select("outstandingPaise supplierName silverCostPaise labourCostPaise totalCostPaise totalWeightGrams").lean(),
+    ]);
+    const openingBalances = {
+      cash: (openingSnapshot?.cashPaise || 0) / 100,
+      bank: (openingSnapshot?.bankPaise || 0) / 100,
+      verified: openingSnapshot?.verified === true,
+    };
 
     const periodCollections = datedCollectionTotals(
       paymentsInPeriod(allSales, effectiveFrom, to || null)
     );
     const lifetimeCollections = datedCollectionTotals(
-      paymentsInPeriod(allSales, null, null)
+      paymentsInPeriod(allSales, BOOKS_START_DATE, null)
     );
 
     const manualBalances =
@@ -311,7 +331,9 @@ export async function GET(request) {
       account,
       salesCollections: lifetimeCollections[account],
       manualNetMovement: manualBalances[account],
+      openingBalance: account === "Cash" ? openingBalances.cash : openingBalances.bank,
       balance:
+        (account === "Cash" ? openingBalances.cash : openingBalances.bank) +
         lifetimeCollections[account] +
         manualBalances[account],
     }));
@@ -469,7 +491,11 @@ export async function GET(request) {
         ),
         (t) => t.amount
       );
+      founder.openingPayable =
+        (openingSnapshot?.founders || []).find((f) => f.founder === person)
+          ?.loanOutstanding || 0;
       founder.payableToFounder =
+        founder.openingPayable +
         founder.lifetimeLoansGiven +
         founder.lifetimeExpensesPaidFromPocket -
         founder.lifetimeWithdrawals;
@@ -509,6 +535,11 @@ export async function GET(request) {
         profitComplete: periodProfit.complete,
 
         salesWithUnknownCost,
+        openingBalances,
+        supplierDue: supplierPayableSummary({
+          opening: openingSnapshot,
+          purchases: supplierPurchases,
+        }),
       },
 
       accountBalances,
@@ -516,10 +547,10 @@ export async function GET(request) {
       sales: periodSales,
       transactions: periodTransactions,
 
-      booksStartDate: "2026-10-27",
+      booksStartDate: CUTOVER_DATE_TEXT,
 
       note:
-        "Books begin on 27 October 2026. Collections are recorded on the payment date (due collections on their collection date). Profit excludes GST; GST payable is shown separately. Verify opening balances before relying on Cash and Bank balances.",
+        `Books begin on ${CUTOVER_DATE_TEXT} from verified opening balances. Collections are recorded on the payment date (due collections on their collection date). Profit excludes GST; GST payable is shown separately. Verify opening balances before relying on Cash and Bank balances.`,
     });
   } catch (error) {
     console.error("Expenses GET error:", error);
@@ -593,7 +624,7 @@ export async function POST(request) {
 
     if (parsedTransactionDate < BOOKS_START_DATE) {
       return errorResponse(
-        "Transaction date cannot be before 27 October 2026"
+        `Transaction date cannot be before ${CUTOVER_DATE_TEXT} (opening balances carry the earlier period)`
       );
     }
 

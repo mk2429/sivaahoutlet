@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { CUTOVER_MONTH } from "../../lib/books";
 
 const money = (value) =>
     value == null
@@ -465,7 +466,7 @@ setPhysicalBank(
                     <input
                         type="month"
                         value={monthKey}
-                        min="2026-10"
+                        min={CUTOVER_MONTH}
                         max={currentMonth()}
                         onChange={(e) => handleMonthChange(e.target.value)}
                         style={styles.monthInput}
@@ -508,7 +509,9 @@ setPhysicalBank(
                             <Metric label="CASH IN HAND" value={money(preview.closing?.cash)} />
                             <Metric label="BANK" value={money(preview.closing?.bank)} />
                             <Metric label="STOCK NOW" value={preview.stockNow ? `${preview.stockNow.pieces} pcs · ${grams(preview.stockNow.grams)}` : "—"} />
-                            <Metric label="SUPPLIER DUE" value={money(preview.supplierDue?.total)} />
+                            <Metric label="SUPPLIER DUE (PURCHASE BATCHES)" value={money(preview.supplierDue?.total)} />
+                            <Metric label="KRISHNA TO MAYANK (SUPPLIER) — SILVER" value={grams(preview.supplierDue?.payableToMayankSupplier?.silverGrams)} />
+                            <Metric label="KRISHNA TO MAYANK (SUPPLIER) — LABOUR" value={money(preview.supplierDue?.payableToMayankSupplier?.labour)} />
                             <Metric label="FOUNDER PAYABLE (LIFETIME)" value={money(preview.reconciliation?.founderPayable)} />
                         </div>
                         {preview.openingSource === "previous_month_not_closed" && (

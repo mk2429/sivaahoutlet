@@ -232,7 +232,7 @@ export default function SalesBillsPage() {
   async function collectDue(sale) {
     const due = Number(sale.balance || 0);
     const amountText = window.prompt(
-      `Bill ${sale.billNumber} ka due ${money(due)} hai. Kitna paisa aaya?`,
+      `Bill ${sale.billNumber} has ${money(due)} due. How much was received?`,
       String(due)
     );
     if (amountText === null) return;

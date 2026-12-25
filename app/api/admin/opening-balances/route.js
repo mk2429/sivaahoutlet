@@ -6,7 +6,7 @@ import connectDB from "../../../../lib/db";
 import { verifyAdminToken } from "../../../../lib/admin-auth";
 import OutletOpeningBalance from "../../../models/OutletOpeningBalance";
 
-const CUTOVER_DATE = new Date("2026-10-27T00:00:00.000+05:30");
+import { CUTOVER_DATE, CUTOVER_DATE_TEXT } from "../../../../lib/books";
 
 async function isAuthorized() {
   const cookieStore = await cookies();
@@ -57,6 +57,13 @@ function validateBody(body) {
   result.cashPaise = toPaise(body.cash, "Cash");
   result.bankPaise = toPaise(body.bank, "Bank");
   result.supplierDuesPaise = toPaise(body.supplierDues, "Supplier dues");
+  result.supplierName = String(body.supplierName || "Mayank (Supplier)").trim() || "Mayank (Supplier)";
+  const supplierGrams = Number(body.supplierSilverGrams ?? 0);
+  if (!Number.isFinite(supplierGrams) || supplierGrams < 0) throw new Error("Supplier silver grams must be a non-negative number.");
+  result.supplierSilverGrams = Number(supplierGrams.toFixed(3));
+  result.supplierSilverPaise = toPaise(body.supplierSilverValue ?? 0, "Supplier silver value");
+  result.supplierLabourPaise = toPaise(body.supplierLabour ?? 0, "Supplier labour");
+  result.customerDuesPaise = toPaise(body.customerDues ?? 0, "Customer dues");
   result.gstPayablePaise = toPaise(body.gstPayable, "GST payable");
   result.customerAdvancesPaise = toPaise(body.customerAdvances, "Customer advances");
 
@@ -112,6 +119,9 @@ function toClient(record) {
     cash: obj.cashPaise / 100,
     bank: obj.bankPaise / 100,
     supplierDues: obj.supplierDuesPaise / 100,
+    supplierSilverValue: (obj.supplierSilverPaise || 0) / 100,
+    supplierLabour: (obj.supplierLabourPaise || 0) / 100,
+    customerDues: (obj.customerDuesPaise || 0) / 100,
     gstPayable: obj.gstPayablePaise / 100,
     customerAdvances: obj.customerAdvancesPaise / 100,
     founders: (obj.founders || []).map((f) => ({
@@ -139,7 +149,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       openingBalance: toClient(record),
-      booksStartDate: "2026-10-27",
+      booksStartDate: CUTOVER_DATE_TEXT,
       status: record?.verified ? "verified" : record ? "draft" : "not_started",
     });
   } catch (err) {

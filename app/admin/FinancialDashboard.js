@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-const CUTOVER_DATE = "2026-10-27";
+import { CUTOVER_DATE_TEXT as CUTOVER_DATE, CUTOVER_MONTH } from "../../lib/books";
 
 function localToday() {
   const d = new Date();
@@ -163,7 +163,7 @@ export default function FinancialDashboard() {
   const initialMonth = localToday().slice(0, 7);
 
   const [month, setMonth] = useState(
-    initialMonth < "2026-10" ? "2026-10" : initialMonth
+    initialMonth < CUTOVER_MONTH ? CUTOVER_MONTH : initialMonth
   );
 
   const [data, setData] = useState(null);
@@ -176,7 +176,7 @@ export default function FinancialDashboard() {
     const monthStart = `${month}-01`;
 
     const from =
-      month === "2026-10" ? CUTOVER_DATE : monthStart;
+      month === CUTOVER_MONTH ? CUTOVER_DATE : monthStart;
 
     const to =
       month === localToday().slice(0, 7)
@@ -328,7 +328,7 @@ export default function FinancialDashboard() {
 
           <input
             type="month"
-            min="2026-10"
+            min={CUTOVER_MONTH}
             max={localToday().slice(0, 7)}
             value={month}
             onChange={(e) => setMonth(e.target.value)}

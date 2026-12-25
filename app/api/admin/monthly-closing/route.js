@@ -16,29 +16,14 @@ import OutletPurchase from "../../../models/OutletPurchase";
 import Product from "../../../models/Product";
 import { profitSummary, itemProfitExGst, PROFIT_FORMULA } from "../../../../lib/profit";
 import { paymentLines } from "../../../../lib/payments";
+import { TESTING_MODE, CUTOVER_MONTH, CUTOVER_DATE, CUTOVER_DATE_TEXT, supplierPayableSummary } from "../../../../lib/books";
 
 // ============================================================
 // CONFIGURATION
 // ============================================================
 
-// Keep true while testing October -> November carry-forward.
-// Before actual go-live, change this to false.
-//
-// TESTING MODE:
-// October 2026 starts from October 27 with zero opening balances.
-//
-// LIVE MODE:
-// November 2026 starts from November 5 with zero opening balances.
-
-const TESTING_MODE = true;
-
-const CUTOVER_MONTH = TESTING_MODE ? "2026-10" : "2026-11";
-
-const CUTOVER_DATE = new Date(
-    TESTING_MODE
-        ? "2026-10-27T00:00:00+05:30"
-        : "2026-11-05T00:00:00+05:30"
-);
+// Live books open 1 December 2026 from the verified opening snapshot.
+// November records remain for stock/bill lookup only.
 
 // ============================================================
 // MONEY AND WEIGHT HELPERS
@@ -270,11 +255,10 @@ export async function GET(request) {
         let opening;
         let openingVerification;
         let openingSource;
+        let openingSnapshot = await OutletOpeningBalance.findOne({ effectiveDate: CUTOVER_DATE }).lean();
 
         if (monthKey === CUTOVER_MONTH) {
-            const snapshot = await OutletOpeningBalance.findOne({
-                effectiveDate: CUTOVER_DATE,
-            }).lean();
+            const snapshot = openingSnapshot;
 
             if (!snapshot) {
                 // System-generated zero baseline.
@@ -287,11 +271,11 @@ export async function GET(request) {
                 };
 
                 openingVerification = {
-                    verified: true,
-                    silverCountVerified: true,
+                    verified: false,
+                    silverCountVerified: false,
                 };
 
-                openingSource = "system_zero_baseline";
+                openingSource = "opening_not_entered";
             } else {
                 opening = {
                     cashPaise: snapshot.cashPaise,
@@ -940,9 +924,13 @@ export async function GET(request) {
             const loansPaise = mine.filter((tx) => tx.type === "founder_loan").reduce((t, tx) => t + getAmountPaise(tx), 0);
             const pocketPaise = mine.filter((tx) => tx.type === "expense" && (tx.paymentSource === "founder" || tx.account === "Founder")).reduce((t, tx) => t + getAmountPaise(tx), 0);
             const withdrawalsPaise = mine.filter((tx) => tx.type === "founder_withdrawal").reduce((t, tx) => t + getAmountPaise(tx), 0);
+            const openingPayablePaise = moneyToPaise(
+                (openingSnapshot?.founders || []).find((f) => f.founder === person)?.loanOutstanding || 0
+            );
             return {
                 person,
-                amount: paiseToRupees(loansPaise + pocketPaise - withdrawalsPaise),
+                openingPayable: paiseToRupees(openingPayablePaise),
+                amount: paiseToRupees(openingPayablePaise + loansPaise + pocketPaise - withdrawalsPaise),
                 loans: paiseToRupees(loansPaise),
                 pocketExpenses: paiseToRupees(pocketPaise),
                 withdrawals: paiseToRupees(withdrawalsPaise),
@@ -960,6 +948,12 @@ export async function GET(request) {
             founderCapital: paiseToRupees(founderCapitalPaise),
             founderPayableSplit,
             founderPayable: paiseToRupees(founderPayablePaise),
+            openingLiabilities: {
+                supplierSilverGrams: openingSnapshot?.supplierSilverGrams || 0,
+                supplierLabour: paiseToRupees(openingSnapshot?.supplierLabourPaise || 0),
+                customerDues: paiseToRupees(openingSnapshot?.customerDuesPaise || 0),
+                gstPayable: paiseToRupees(openingSnapshot?.gstPayablePaise || 0),
+            },
             assetsCashBankInventory: paiseToRupees(closing.cashPaise + closing.bankPaise + closingInventoryPaise),
             note: "Closing inventory = in-stock pieces at actual acquisition cost. Replacement cost uses sale-day silver rate + labour + packaging, so Purchases - Replacement Cost will not equal Closing Inventory; use Acquisition COGS for inventory movement. Silver adjustment is counted once in confirmed profit and is not deducted from inventory/assets again. Assets - Founder Capital also includes supplier due, opening balances, withdrawals/loans and packaging, so it is not by itself net profit.",
         };
@@ -1034,21 +1028,14 @@ export async function GET(request) {
             reconciliation,
 
             // One-page month record extras: supplier due + live stock.
-            supplierDue: await (async () => {
-                const purchases = await OutletPurchase.find({ isVoided: { $ne: true }, status: "received" }).select("outstandingPaise supplierName").lean();
-                const bySupplier = {};
-                let totalPaise = 0;
-                for (const purchase of purchases) {
-                    const due = Number(purchase.outstandingPaise || 0);
-                    totalPaise += due;
-                    const name = purchase.supplierName || "Supplier";
-                    bySupplier[name] = (bySupplier[name] || 0) + due;
-                }
-                return {
-                    total: paiseToRupees(totalPaise),
-                    bySupplier: Object.entries(bySupplier).map(([supplier, paise]) => ({ supplier, due: paiseToRupees(paise) })),
-                };
-            })(),
+            supplierDue: supplierPayableSummary({
+                opening: openingSnapshot,
+                purchases: await OutletPurchase.find({
+                    isVoided: { $ne: true },
+                    status: "received",
+                    purchaseDate: { $gte: CUTOVER_DATE },
+                }).select("outstandingPaise supplierName silverCostPaise labourCostPaise totalCostPaise totalWeightGrams").lean(),
+            }),
 
             stockNow: await (async () => {
                 const products = await Product.find({}).select("pieces").lean();
@@ -1062,10 +1049,10 @@ export async function GET(request) {
             warning:
                 openingSource === "previous_month_not_closed"
                     ? "Previous month is not closed yet, so opening is shown as zero. This month's sales, collection, expenses, profit, stock and supplier due below are live. Close the previous month to lock opening balances."
-                    : openingSource === "system_zero_baseline"
-                    ? TESTING_MODE
-                        ? "TESTING MODE: October uses a system-generated zero opening baseline from October 27. These test balances must not be used as actual live opening balances."
-                        : "Cash and bank use a system-generated zero opening baseline. Physical opening silver must be verified before formal closing."
+                    : openingSource === "opening_not_entered"
+                    ? `${CUTOVER_DATE_TEXT} opening balances are not entered yet. Enter and verify them in Opening Balances before relying on cash, bank and payables.`
+                    : openingSource === "verified_opening_balance" && !openingVerification.verified
+                    ? "Opening balances are saved as a draft and are not verified yet."
                     : "Preview only. No closing balance or ledger entry has been saved.",
         });
     } catch (error) {

@@ -4,15 +4,13 @@ import { createOutletToken, OUTLET_COOKIE, outletPinConfigured } from "@/lib/out
 export async function POST(request) {
   try {
     if (!outletPinConfigured()) {
-      return NextResponse.json(
-        { success: false, message: "OUTLET_PIN is not configured on the server. Please ask the administrator to set it in Vercel." },
-        { status: 500 }
-      );
+      // No PIN required for go-live; the sale dashboard is open.
+      return NextResponse.json({ success: true, pinRequired: false });
     }
     const { pin } = await request.json();
     if (typeof pin !== "string" || pin.length > 100 || pin !== process.env.OUTLET_PIN) {
       return NextResponse.json(
-        { success: false, message: "PIN galat hai." },
+        { success: false, message: "Incorrect PIN." },
         { status: 401 }
       );
     }
