@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import connectDB from "@/lib/db";
 import Discount from "@/app/models/Discount";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { parseDiscountEndDate } from "@/lib/discount";
 
 async function isAdmin() {
   const token = (await cookies()).get("sivaah_admin_access")?.value;
@@ -57,7 +58,7 @@ if (body.description && String(body.description).length > 500) {
   }
 
   const startDate = body.startDate ? new Date(body.startDate) : null;
-  const endDate = body.endDate ? new Date(body.endDate) : null;
+  const endDate = parseDiscountEndDate(body.endDate);
 
   if (startDate && Number.isNaN(startDate.getTime())) {
     return "Invalid start date.";
@@ -90,7 +91,7 @@ function normalizeDiscount(body) {
     minBillAmount: Number(body.minBillAmount || 0),
     minWeightGrams: Number(body.minWeightGrams || 0),
     startDate: body.startDate ? new Date(body.startDate) : null,
-    endDate: body.endDate ? new Date(body.endDate) : null,
+    endDate: parseDiscountEndDate(body.endDate),
     active: body.active !== false,
   };
 }

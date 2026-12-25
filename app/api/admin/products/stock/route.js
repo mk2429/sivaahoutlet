@@ -383,23 +383,47 @@ export async function POST(request) {
     const totalExtraPaise =
       gstPaise + transportPaise + otherChargesPaise;
 
-    let allocatedSoFar = 0;
+    // Largest-remainder allocation: pehle har piece ko uske hisse ka
+    // floor do, bache hue paise sabse bade fractional hisse walon ko
+    // ek-ek karke do. Kul jod hamesha totalExtraPaise ke barabar aur
+    // kisi piece ka hissa kabhi negative nahi hota (purane tareeke me
+    // aakhri piece ko bacha hua milta tha, jo rounding se negative
+    // ho sakta tha).
+    const exactShares = allPieces.map((piece) =>
+      totalWeight > 0
+        ? (totalExtraPaise * piece.weight) / totalWeight
+        : 0
+    );
+    const allocatedShares = exactShares.map((share) =>
+      Math.max(0, Math.floor(share))
+    );
+    let remainderPaise =
+      totalExtraPaise -
+      allocatedShares.reduce((sum, share) => sum + share, 0);
+    const byLargestRemainder = allPieces
+      .map((piece, index) => ({
+        index,
+        fraction: exactShares[index] - allocatedShares[index],
+        weight: piece.weight,
+      }))
+      .sort(
+        (a, b) =>
+          b.fraction - a.fraction ||
+          b.weight - a.weight ||
+          a.index - b.index
+      );
+    for (const entry of byLargestRemainder) {
+      if (remainderPaise <= 0) break;
+      allocatedShares[entry.index] += 1;
+      remainderPaise -= 1;
+    }
 
     allPieces.forEach((piece, index) => {
-      const allocatedExtraCostPaise =
-        index === allPieces.length - 1
-          ? totalExtraPaise - allocatedSoFar
-          : Math.round(
-              (totalExtraPaise * piece.weight) / totalWeight
-            );
-
-      allocatedSoFar += allocatedExtraCostPaise;
-
-      piece.allocatedExtraCostPaise = allocatedExtraCostPaise;
+      piece.allocatedExtraCostPaise = allocatedShares[index];
       piece.acquisitionCostPaise =
         piece.silverCostPaise +
         piece.labourCostPaise +
-        allocatedExtraCostPaise;
+        piece.allocatedExtraCostPaise;
     });
 
     const totalCostPaise =
@@ -694,10 +718,30 @@ export async function POST(request) {
           if (payment.source === "founder") {
             const mayankPaise = Math.floor(payment.amountPaise / 2);
             const krishnaPaise = payment.amountPaise - mayankPaise;
-            [["Mayank", mayankPaise], ["Krishna", krishnaPaise]].forEach(([person, paise]) => {
+            // Silver in-kind: har founder ke hisse ke gram hi uski
+            // capital entry par likho. Pehle dono halves aur purchase
+            // entry — teeno par poore gram chadh jate the (triple
+            // record). Ab capital-in kul = poore gram, purchase-out =
+            // poore gram, paiso ki tarah.
+            const mayankGrams =
+              payment.amountPaise > 0
+                ? Math.round(
+                    ((payment.silverGrams * mayankPaise) /
+                      payment.amountPaise) *
+                      1000000
+                  ) / 1000000
+                : 0;
+            const krishnaGrams =
+              Math.round((payment.silverGrams - mayankGrams) * 1000000) /
+              1000000;
+            [
+              ["Mayank", mayankPaise, mayankGrams],
+              ["Krishna", krishnaPaise, krishnaGrams],
+            ].forEach(([person, paise, grams]) => {
               if (paise <= 0) return;
               transactions.push({
                 ...base,
+                silverGrams: grams,
                 type: "capital_contribution",
                 amount: paiseToRupees(paise),
                 amountPaise: paise,

@@ -405,6 +405,9 @@ setPhysicalBank(
     const openingVerification = preview?.openingVerification || {};
 
     const paymentIssues = movement.salesWithPaymentIssues || [];
+    // Customer due informational hai — close nahi rokta, sirf dikhta hai.
+    const blockingPaymentIssues = paymentIssues.filter((issue) => !issue.informational);
+    const informationalDues = paymentIssues.filter((issue) => issue.informational);
 
     const unallocated = Number(
         movement.unallocatedTransactionAmount || 0
@@ -418,7 +421,7 @@ setPhysicalBank(
         profit.estimatedRealProfit ?? profit.operatingProfit ?? null;
 
     const hasIssues =
-        paymentIssues.length > 0 || unallocated !== 0;
+        blockingPaymentIssues.length > 0 || unallocated !== 0;
 
     return (
         <section style={styles.page}>
@@ -494,38 +497,39 @@ setPhysicalBank(
                 <>
                     <Section title="Month record (live)">
                         <div style={styles.metrics}>
-                            <Metric label="SALES BILLED (GST KE SAATH)" value={money(profit.billedInclGst)} />
-                            <Metric label="GST PAYABLE (SARKAR KO DENA)" value={money(profit.gstPayable)} />
-                            <Metric label="SALES (GST KE BINA)" value={money(profit.salesExGst)} />
+                            <Metric label="SALES BILLED (INCL. GST)" value={money(profit.billedInclGst)} />
+                            <Metric label="GST PAYABLE" value={money(profit.gstPayable)} />
+                            <Metric label="SALES (EXCL. GST)" value={money(profit.salesExGst)} />
                             <Metric label="MONEY COLLECTED" value={money(movement.salesCollected)} />
                             <Metric label="EXPENSES" value={money(profit.operatingExpenses)} />
-                            <Metric label="PROFIT (CONFIRMED)" value={money(confirmedProfit)} />
+                            <Metric label="NET PROFIT (CONFIRMED, EXCL. GST)" value={money(confirmedProfit)} />
                             <Metric label="SILVER MATCHING +/-" value={money(silverAdjustment.confirmed)} />
                             <Metric label="CASH IN HAND" value={money(preview.closing?.cash)} />
                             <Metric label="BANK" value={money(preview.closing?.bank)} />
                             <Metric label="STOCK NOW" value={preview.stockNow ? `${preview.stockNow.pieces} pcs · ${grams(preview.stockNow.grams)}` : "—"} />
                             <Metric label="SUPPLIER DUE" value={money(preview.supplierDue?.total)} />
-                            <Metric label="FOUNDER KO DENA HAI (PAYABLE)" value={money(preview.reconciliation?.founderPayable)} />
+                            <Metric label="FOUNDER PAYABLE (LIFETIME)" value={money(preview.reconciliation?.founderPayable)} />
                         </div>
                         {preview.openingSource === "previous_month_not_closed" && (
                             <p style={styles.helper}>Previous month is not closed yet — opening is shown as zero. Close the previous month to lock opening; this month's figures above are live.</p>
                         )}
                     </Section>
 
-                    <Section title="Reconciliation (hisaab milaan)">
+                    <Section title="Reconciliation">
                         <div style={styles.metrics}>
-                            <Metric label="PURCHASES (MAAL AAYA)" value={money(preview.reconciliation?.purchases)} />
-                            <Metric label="ACQUISITION COGS (BIKA MAAL KI ASAL LAAGAT)" value={money(preview.reconciliation?.acquisitionCogs)} />
-                            <Metric label="CLOSING INVENTORY (ASAL LAAGAT PAR)" value={money(preview.reconciliation?.closingInventoryAtAcquisitionCost)} />
+                            <Metric label="PURCHASES RECEIVED" value={money(preview.reconciliation?.purchases)} />
+                            <Metric label="ACQUISITION COGS (ACTUAL COST OF GOODS SOLD)" value={money(preview.reconciliation?.acquisitionCogs)} />
+                            <Metric label="CLOSING INVENTORY (AT ACQUISITION COST)" value={money(preview.reconciliation?.closingInventoryAtAcquisitionCost)} />
                             <Metric label="REPLACEMENT COST (SALE-DAY RATE + PACKAGING)" value={money(preview.reconciliation?.replacementCost)} />
                             {(preview.reconciliation?.founderCapitalSplit || []).map(f => (
                                 <Metric key={f.person} label={`FOUNDER CAPITAL — ${f.person.toUpperCase()}`} value={money(f.amount)} />
                             ))}
                             {(preview.reconciliation?.founderPayableSplit || []).map(f => (
-                                <Metric key={`pay-${f.person}`} label={`FOUNDER PAYABLE — ${f.person.toUpperCase()}`} value={money(f.amount)} />
+                                <Metric key={`pay-${f.person}`} label={`FOUNDER PAYABLE (LIFETIME) — ${f.person.toUpperCase()}`} value={money(f.amount)} />
                             ))}
                             <Metric label="ASSETS (CASH+BANK+INVENTORY)" value={money(preview.reconciliation?.assetsCashBankInventory)} />
                         </div>
+                        <p style={styles.helper}>Founder payable is lifetime (to month-end): founder loans + expenses paid personally − withdrawals/repayments.</p>
                         <p style={styles.helper}>{preview.reconciliation?.note}</p>
                     </Section>
 
@@ -590,7 +594,7 @@ setPhysicalBank(
                     <Section title="Profit summary">
                         <div style={styles.metrics}>
                             <Metric
-                                label="SALES (GST KE BINA)"
+                                label="SALES (EXCL. GST)"
                                 value={money(profitSales)}
                             />
 
@@ -608,7 +612,7 @@ setPhysicalBank(
                                 value={money(silverAdjustment.provisional)}
                             />
                             <Metric
-                                label="GROSS PROFIT (MAAL PAR MUNAFA)"
+                                label="GROSS PROFIT (EXCL. GST, BEFORE EXPENSES)"
                                 value={money(profit.operatingMargin)}
                             />
 
@@ -618,7 +622,7 @@ setPhysicalBank(
                             />
 
                             <Metric
-                                label="NET PROFIT (CONFIRMED)"
+                                label="NET NET PROFIT (CONFIRMED, EXCL. GST)"
                                 value={money(confirmedProfit)}
                             />
 
@@ -867,8 +871,13 @@ setPhysicalBank(
                             />
 
                             <Metric
-                                label="SALES PAYMENT ISSUES"
-                                value={paymentIssues.length}
+                                label="SALES PAYMENT ISSUES (CLOSE ROKNE WALE)"
+                                value={blockingPaymentIssues.length}
+                            />
+
+                            <Metric
+                                label="CUSTOMER DUE (FOR INFORMATION)"
+                                value={informationalDues.length}
                             />
 
                             <Metric
@@ -903,13 +912,20 @@ setPhysicalBank(
                                     </p>
                                 )}
 
-                                {paymentIssues.map((issue, index) => (
+                                {blockingPaymentIssues.map((issue, index) => (
                                     <p key={index}>
                                         Bill {issue.billNumber || "Unknown"}:{" "}
                                         {issue.reason || "Payment issue"}
                                     </p>
                                 ))}
                             </div>
+                        )}
+
+                        {informationalDues.length > 0 && (
+                            <p style={styles.helper}>
+                                Customer due is outstanding (month closing will not be blocked):{" "}
+                                {informationalDues.map((issue) => `Bill ${issue.billNumber || "Unknown"} ${money(issue.difference)}`).join(", ")}
+                            </p>
                         )}
 
                         {preview.warning && (

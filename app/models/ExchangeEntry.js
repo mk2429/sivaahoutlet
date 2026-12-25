@@ -42,10 +42,10 @@ const ExchangeEntrySchema = new mongoose.Schema(
     oldPieceId: { type: mongoose.Schema.Types.ObjectId, default: null },
     oldItemName: { type: String, required: true },
     oldItemSku: { type: String, default: "" },
-    oldWeight: { type: Number, required: true, min: 0 }, // asal wapis weight (credit isi par)
+    oldWeight: { type: Number, required: true, min: 0 }, // actual returned weight (credit is based on this)
     billWeight: { type: Number, default: 0, min: 0 }, // bill par likha weight
-    actualReturnedWeight: { type: Number, default: 0, min: 0 }, // tola hua weight
-    weightDifference: { type: Number, default: 0 }, // bill - actual (toota/hissa gayab)
+    actualReturnedWeight: { type: Number, default: 0, min: 0 }, // weighed weight
+    weightDifference: { type: Number, default: 0 }, // bill minus actual (damaged/missing part)
     weightDifferenceReason: { type: String, default: "", trim: true, maxlength: 500 },
     nonSilverWeight: { type: Number, default: 0, min: 0 },
     netSilverWeight: { type: Number, default: 0, min: 0 },
@@ -117,6 +117,13 @@ const ExchangeEntrySchema = new mongoose.Schema(
       ],
       default: [],
     },
+    salespersonId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Salesperson",
+      default: null,
+      index: true,
+    },
+    salespersonUniqueId: { type: String, default: "" },
     salespersonName: { type: String, default: "" },
     note: { type: String, default: "", trim: true, maxlength: 500 },
   },

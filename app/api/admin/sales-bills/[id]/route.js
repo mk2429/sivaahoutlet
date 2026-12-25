@@ -140,7 +140,7 @@ export async function DELETE(request, { params }) {
       for (const rep of sale.replacedItems || []) {
         await setPieceStatus(
           session, rep.productId, rep.pieceId, "inStock", "sold",
-          `${rep.name} (exchange wala purana piece stock me nahi hai — shayad dobara bik gaya)`
+          `${rep.name} (the exchanged old piece is not in stock — it may have been sold again)`
         );
         affectedProducts.add(String(rep.productId));
 
@@ -337,7 +337,7 @@ export async function DELETE(request, { params }) {
     return NextResponse.json({
       success: true,
       message:
-        `Bill ${result.billNumber} cancel ho gaya. Stock wapas, ` +
+        `Bill ${result.billNumber} has been cancelled. Stock restored, ` +
         `refund ₹${result.refundAmount}, wallet reversal ₹${result.walletReversed}, ` +
         `silver matches reversed ${result.reversedSilverMatches}.`,
       details: result,
@@ -350,29 +350,29 @@ export async function DELETE(request, { params }) {
     }
     if (msg.startsWith("STOCK_NOT_AVAILABLE:")) {
       return NextResponse.json(
-        { error: `Cancel safe nahi hai: ${msg.split(":").slice(1).join(":")} — piece sold/stock state me nahi hai. Kuch save nahi hua.` },
+        { error: `Cancellation is not safe: ${msg.split(":").slice(1).join(":")} — the piece is not in the expected sold/stock state. Nothing was saved.` },
         { status: 409 }
       );
     }
     if (msg.startsWith("WALLET_SPENT:")) {
       const [, credited, balance] = msg.split(":");
       return NextResponse.json(
-        { error: `Customer wallet me ₹${credited} exchange credit gaya tha, ab balance sirf ₹${balance} hai — paisa kharch ho chuka hai. Pehle wallet hisaab tay karo, phir cancel karo. Kuch save nahi hua.` },
+        { error: `₹${credited} exchange credit was added to the customer wallet, but the balance is now only ₹${balance} — part of it has been spent. Resolve the wallet balance before cancelling. Nothing was saved.` },
         { status: 409 }
       );
     }
     const messages = {
-      BILL_NOT_FOUND: ["Bill nahi mila.", 404],
-      BILL_ALREADY_CANCELLED: ["Ye bill pehle se cancelled hai.", 409],
-      BILL_HAS_NO_ITEMS: ["Bill me item snapshot nahi hai.", 409],
-      INVALID_STOCK_REFERENCE: ["Stock reference galat hai. Kuch save nahi hua.", 409],
-      PRODUCT_NOT_FOUND: ["Product nahi mila. Kuch save nahi hua.", 409],
-      EXCHANGE_NOT_REVERSIBLE: ["Exchange wala bill cancel/reverse nahi hota — policy ke hisaab se exchange final hai. Kuch save nahi hua.", 409],
-      ITEM_ALREADY_REPLACED: ["Is bill ka piece exchange me ja chuka hai — pehle woh exchange bill cancel karo. Kuch save nahi hua.", 409],
+      BILL_NOT_FOUND: ["Bill not found.", 404],
+      BILL_ALREADY_CANCELLED: ["This bill is already cancelled.", 409],
+      BILL_HAS_NO_ITEMS: ["The bill has no item snapshot.", 409],
+      INVALID_STOCK_REFERENCE: ["Invalid stock reference. Nothing was saved.", 409],
+      PRODUCT_NOT_FOUND: ["Product not found. Nothing was saved.", 409],
+      EXCHANGE_NOT_REVERSIBLE: ["An exchange bill cannot be cancelled or reversed — exchanges are final under policy. Nothing was saved.", 409],
+      ITEM_ALREADY_REPLACED: ["A piece from this bill has already been exchanged. Nothing was saved.", 409],
     };
     const known = messages[msg];
     return NextResponse.json(
-      { error: known ? known[0] : "Bill cancel nahi ho paya. Kuch save nahi hua." },
+      { error: known ? known[0] : "Could not cancel the bill. Nothing was saved." },
       { status: known ? known[1] : 500 }
     );
   } finally {

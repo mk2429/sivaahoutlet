@@ -7,6 +7,7 @@ import connectDB from "../../../../lib/db";
 import Product from "../../../models/Product";
 import Customer from "../../../models/Customer";
 import Discount from "../../../models/Discount";
+import { discountEndInstant } from "../../../../lib/discount";
 
 // Ek hi selling price har jagah: lib/pricing calculatePiecePricing
 // (dashboard wala sp). Pehle yahan 15% wala alag formula tha, isliye
@@ -17,7 +18,7 @@ import {
 } from "../../../../lib/pricing";
 
 export async function GET() {
-  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     await connectDB();
 
@@ -96,7 +97,7 @@ export async function GET() {
         minBillAmount: Number(discount.minBillAmount || 0),
         minWeightGrams: Number(discount.minWeightGrams || 0),
         startDate: discount.startDate || null,
-        endDate: discount.endDate || null,
+        endDate: discountEndInstant(discount.endDate)?.toISOString() || null,
       })),
 
       silverRate,

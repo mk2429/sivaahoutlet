@@ -10,7 +10,7 @@ import ExchangeEntry from "@/app/models/ExchangeEntry";
 export async function GET() {
   if (!(await isAdminRequest())) {
     return NextResponse.json(
-      { success: false, error: "Admin login chahiye." },
+      { success: false, error: "Admin login required." },
       { status: 401 }
     );
   }
@@ -24,7 +24,7 @@ export async function GET() {
   } catch (e) {
     console.error("Exchange history error:", e);
     return NextResponse.json(
-      { success: false, error: e.message || "History load nahi hui." },
+      { success: false, error: e.message || "Could not load history." },
       { status: 500 }
     );
   }
@@ -35,7 +35,7 @@ export async function POST() {
     {
       success: false,
       error:
-        "Exchange admin se nahi hota. Sale dashboard (/sale) ke Replace / Exchange section se karo.",
+        "Exchanges cannot be completed from Admin. Use Replace / Exchange on the sale dashboard (/sale).",
     },
     { status: 405 }
   );

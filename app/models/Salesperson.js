@@ -37,6 +37,14 @@ const SalespersonSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    // Inactive salesperson outlet/sale dropdown me nahi dikhega.
+    // Purane records me field nahi hai — woh active maane jayenge
+    // (queries me $ne: false use hota hai).
+    isActive: {
+      type: Boolean,
+      default: true,
+      index: true,
+    },
   },
   { timestamps: true }
 );

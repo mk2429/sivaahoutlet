@@ -183,6 +183,31 @@ export default function SalespersonsPage() {
     }
   }
 
+  async function toggleActive(person) {
+    const nextActive = person.isActive === false;
+    setMessage("");
+    setError("");
+    try {
+      const response = await fetch(`/api/admin/salespersons/${person._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: nextActive }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || "Could not change the status.");
+      }
+      setSalespersons((previous) =>
+        previous.map((p) =>
+          p._id === person._id ? { ...p, isActive: nextActive } : p
+        )
+      );
+      setMessage(data.message || "Status updated.");
+    } catch (err) {
+      setError(err.message || "Something went wrong.");
+    }
+  }
+
   const filtered = salespersons.filter((person) => {
     const query = search.toLowerCase().trim();
 
@@ -409,13 +434,24 @@ export default function SalespersonsPage() {
 
             <div>
               <span>Bills Recorded</span>
-              <strong>{selected.bills?.length || 0}</strong>
+              <strong>{selected.billsCount ?? selected.bills?.length ?? 0}</strong>
             </div>
           </div>
 
-          <p className="sp-note">
-            Bills will appear here once the billing module is implemented.
-          </p>
+          <div className="sp-details">
+            <div>
+              <span>Total Sales</span>
+              <strong>
+                ₹{Number(selected.totalSales || 0).toLocaleString("en-IN")}
+              </strong>
+            </div>
+            <div>
+              <span>Total Collected</span>
+              <strong>
+                ₹{Number(selected.totalCollected || 0).toLocaleString("en-IN")}
+              </strong>
+            </div>
+          </div>
         </section>
       )}
 
@@ -452,6 +488,8 @@ export default function SalespersonsPage() {
                   <th>Mobile</th>
                   <th>Joining Date</th>
                   <th>Bills</th>
+                  <th>Total Sales</th>
+                  <th>Status</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -471,6 +509,12 @@ export default function SalespersonsPage() {
                     <td>{person.mobile}</td>
                     <td>{displayDate(person.joiningDate)}</td>
                     <td>{person.billsCount ?? person.bills?.length ?? 0}</td>
+                    <td>
+                      ₹{Number(person.totalSales || 0).toLocaleString("en-IN")}
+                    </td>
+                    <td>
+                      {person.isActive === false ? "Inactive" : "Active"}
+                    </td>
 
                     <td>
                       <div className="sp-row-actions">
@@ -486,6 +530,15 @@ export default function SalespersonsPage() {
                           onClick={() => startEdit(person)}
                         >
                           Edit
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => toggleActive(person)}
+                        >
+                          {person.isActive === false
+                            ? "Activate"
+                            : "Deactivate"}
                         </button>
                       </div>
                     </td>

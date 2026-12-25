@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { monthKeyForDate, monthLockError } from "@/lib/month-lock";
 
 import JewelleryLedger from "@/app/models/JewelleryLedger";
 import SilverMatch from "@/app/models/SilverMatch";
@@ -139,7 +140,13 @@ export async function GET() {
                 totalGrams: fromMilligrams(totalMilligrams),
                 matchedGrams: fromMilligrams(matchedMilligrams),
                 remainingGrams: fromMilligrams(remainingMilligrams),
-                saleSilverRatePerGram: Number(sale.silverRateAtSale),
+                saleSilverRatePerGram: Number.isFinite(Number(sale.silverRateAtSale))
+                    ? Number(sale.silverRateAtSale)
+                    : 0,
+                // POST skips sales without a positive rate; preview must too.
+                rateAvailable:
+                    Number.isFinite(Number(sale.silverRateAtSale)) &&
+                    Number(sale.silverRateAtSale) > 0,
             });
         }
 
@@ -191,10 +198,13 @@ export async function GET() {
                     entry.labourPerGram === undefined
                         ? null
                         : Number(entry.labourPerGram),
+                // Zero rate is NOT eligible: POST skips rate <= 0 receipts,
+                // so preview/summary must treat 0 the same way.
                 rateAvailable:
-                    Number.isFinite(Number(entry.sourceSilverRate)) &&
                     entry.sourceSilverRate !== null &&
-                    entry.sourceSilverRate !== undefined,
+                    entry.sourceSilverRate !== undefined &&
+                    Number.isFinite(Number(entry.sourceSilverRate)) &&
+                    Number(entry.sourceSilverRate) > 0,
             });
         }
 
@@ -209,13 +219,68 @@ export async function GET() {
             0
         );
 
-        const eligibleReplacementMilligrams =
+        const rateValidReplacementMilligrams =
             availableReplacementStock
                 .filter((item) => item.rateAvailable)
                 .reduce(
                     (sum, item) => sum + toMilligrams(item.remainingGrams),
                     0
                 );
+
+        // Eligibility from simulation, not a raw sum: run the same FIFO
+        // the POST runs (positive rates only, same-day rule, a receipt
+        // only matches sales already queued — leftover receipt grams do
+        // not carry forward to later sales). eligibleReplacementGrams is
+        // therefore the grams that would actually match right now.
+        const simEvents = [
+            ...unmatchedSales
+                .filter((item) => item.rateAvailable)
+                .map((item) => ({
+                    type: "sale",
+                    date: new Date(item.saleDate),
+                    remainingMg: toMilligrams(item.remainingGrams),
+                })),
+            ...availableReplacementStock
+                .filter((item) => item.rateAvailable)
+                .map((item) => ({
+                    type: "receipt",
+                    date: new Date(item.receivedDate),
+                    remainingMg: toMilligrams(item.remainingGrams),
+                })),
+        ].sort((a, b) => {
+            const dayDifference = indiaDayKey(a.date).localeCompare(indiaDayKey(b.date));
+            if (dayDifference !== 0) return dayDifference;
+            if (a.type !== b.type) return a.type === "sale" ? -1 : 1;
+            return a.date.getTime() - b.date.getTime();
+        });
+
+        const simQueue = [];
+        let simulatedMatchedMilligrams = 0;
+
+        for (const event of simEvents) {
+            if (event.type === "sale") {
+                simQueue.push(event);
+                continue;
+            }
+            let receiptRemainingMg = event.remainingMg;
+            while (receiptRemainingMg > 0 && simQueue.length > 0) {
+                const matchedMg = Math.min(simQueue[0].remainingMg, receiptRemainingMg);
+                if (matchedMg <= 0) {
+                    simQueue.shift();
+                    continue;
+                }
+                simQueue[0].remainingMg -= matchedMg;
+                receiptRemainingMg -= matchedMg;
+                simulatedMatchedMilligrams += matchedMg;
+                if (simQueue[0].remainingMg === 0) simQueue.shift();
+            }
+        }
+
+        const simulatedRemainingMilligrams = simQueue.reduce(
+            (sum, item) => sum + item.remainingMg,
+            0
+        );
+        const eligibleReplacementMilligrams = simulatedMatchedMilligrams;
 
         const matchHistoryDocs = await SilverMatch.find({})
             .sort({ matchDate: -1, createdAt: -1 })
@@ -237,11 +302,23 @@ export async function GET() {
                     fromMilligrams(totalUnmatchedMilligrams),
                 totalReplacementGrams:
                     fromMilligrams(totalReplacementMilligrams),
+                // Simulation-usable grams (see above), not raw stock sum.
                 eligibleReplacementGrams:
                     fromMilligrams(eligibleReplacementMilligrams),
+                rateValidReplacementGrams:
+                    fromMilligrams(rateValidReplacementMilligrams),
+                simulatedMatchedGrams:
+                    fromMilligrams(simulatedMatchedMilligrams),
+                simulatedRemainingUnmatchedGrams:
+                    fromMilligrams(simulatedRemainingMilligrams),
+                skippedSalesWithoutRate: unmatchedSales.filter(
+                    (item) => !item.rateAvailable
+                ).length,
+                skippedReceiptsWithoutRate: availableReplacementStock.filter(
+                    (item) => !item.rateAvailable
+                ).length,
                 insufficientReplacementStock:
-                    eligibleReplacementMilligrams <
-                    totalUnmatchedMilligrams,
+                    simulatedRemainingMilligrams > 0,
             },
             unmatchedSales,
             availableReplacementStock,
@@ -552,9 +629,25 @@ export async function POST() {
                 }
             }
 
+            // Month-lock: a match is dated by its receipt (matchDate) and
+            // monthly closing counts it in that month, so no allocation may
+            // land in a closed month. Whole run is rejected atomically —
+            // no partial matching. (Sale month is not locked: matching an
+            // old sale with a current receipt is the normal flow.)
+            const checkedMonths = new Set();
+            for (const allocation of allocations) {
+                const key = monthKeyForDate(allocation.matchDate);
+                if (!key || checkedMonths.has(key)) continue;
+                checkedMonths.add(key);
+                const lockError = await monthLockError(allocation.matchDate, { session });
+                if (lockError) {
+                    const err = new Error(lockError);
+                    err.status = 409;
+                    throw err;
+                }
+            }
+
             // 6. Save all allocations atomically.
-         
-// 6. Save all allocations atomically.
 if (allocations.length > 0) {
     await SilverMatch.insertMany(allocations, {
         session,
@@ -684,7 +777,7 @@ if (allocations.length > 0) {
 
         return error(
             e.message || "Unable to complete silver matching.",
-            500
+            e.status || 500
         );
     } finally {
         if (session) {

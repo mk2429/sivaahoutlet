@@ -7,6 +7,7 @@ import { randomBytes } from "crypto";
 import connectDB from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
 import Salesperson from "@/app/models/Salesperson";
+import Sale from "@/app/models/Sale";
 
 async function isAdmin() {
   const token = (await cookies()).get("sivaah_admin_access")?.value;
@@ -24,7 +25,58 @@ export async function GET() {
 
     await connectDB();
 
+ // Bills are linked by salespersonId on new sales. Older bills only
+ // have salespersonName, so match those by normalized exact name.
  const salespersons = await Salesperson.aggregate([
+  {
+    $lookup: {
+      from: Sale.collection.name,
+      let: { personId: "$_id", personName: "$name" },
+      pipeline: [
+        {
+          $match: {
+            $expr: {
+              $and: [
+                { $ne: ["$status", "cancelled"] },
+                {
+                  $or: [
+                    { $eq: ["$salespersonId", "$$personId"] },
+                    {
+                      $and: [
+                        {
+                          $or: [
+                            { $eq: [{ $ifNull: ["$salespersonId", null] }, null] },
+                          ],
+                        },
+                        {
+                          $eq: [
+                            {
+                              $toLower: {
+                                $trim: {
+                                  input: { $ifNull: ["$salespersonName", ""] },
+                                },
+                              },
+                            },
+                            {
+                              $toLower: {
+                                $trim: { input: "$$personName" },
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        { $project: { netAmount: 1, amountPaid: 1 } },
+      ],
+      as: "linkedSales",
+    },
+  },
   {
     $project: {
       uniqueId: 1,
@@ -33,10 +85,11 @@ export async function GET() {
       address: 1,
       joiningDate: 1,
       remark: 1,
+      isActive: { $ifNull: ["$isActive", true] },
       createdAt: 1,
-      billsCount: {
-        $size: { $ifNull: ["$bills", []] },
-      },
+      billsCount: { $size: "$linkedSales" },
+      totalSales: { $sum: "$linkedSales.netAmount" },
+      totalCollected: { $sum: "$linkedSales.amountPaid" },
     },
   },
   { $sort: { createdAt: -1 } },
@@ -113,6 +166,7 @@ export async function POST(request) {
       joiningDate: new Date(`${joiningDate}T00:00:00.000Z`),
       bills: [],
       remark,
+      isActive: body.isActive !== false,
     });
 
     return NextResponse.json(

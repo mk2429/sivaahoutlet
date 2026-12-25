@@ -14,7 +14,7 @@ import JewelleryLedger from "../../../models/JewelleryLedger";
 import SilverMatch from "../../../models/SilverMatch";
 import OutletPurchase from "../../../models/OutletPurchase";
 import Product from "../../../models/Product";
-import { profitSummary, itemProfitExGst, PROFIT_FORMULA_HINGLISH } from "../../../../lib/profit";
+import { profitSummary, itemProfitExGst, PROFIT_FORMULA } from "../../../../lib/profit";
 import { paymentLines } from "../../../../lib/payments";
 
 // ============================================================
@@ -447,7 +447,7 @@ export async function GET(request) {
             if (duePaise > 1) {
                 salesWithPaymentIssues.push({
                     billNumber: sale.billNumber,
-                    reason: "Customer due baaki hai — Due Collection se paisa aane par cash us mahine me aayega.",
+                    reason: "Customer due is outstanding — cash will be recorded in the month the due is collected.",
                     netAmount: Number(sale.netAmount) || 0,
                     amountPaid: Number(sale.amountPaid) || 0,
                     difference: paiseToRupees(duePaise),
@@ -809,7 +809,7 @@ export async function GET(request) {
             salesExGst: monthProfit.salesExGst,
             exchangeProfitReversal: monthProfit.exchangeProfitReversal,
             acquisitionCost: monthProfit.acquisitionCost,
-            formula: PROFIT_FORMULA_HINGLISH,
+            formula: PROFIT_FORMULA,
 
             replacementCost: replacementCostComplete
                 ? paiseToRupees(replacementCostPaise)
@@ -879,7 +879,7 @@ export async function GET(request) {
             },
 
             note:
-                PROFIT_FORMULA_HINGLISH + " Silver adjustment match wale mahine me ginata hai. Provisional sirf andaza hai, confirmed profit nahi.",
+                PROFIT_FORMULA + " Silver adjustment is recorded in the matching month. Provisional adjustment is an estimate, not confirmed profit.",
         };
 
         // Reconciliation: acquisition-cost inventory vs replacement-cost profit.
@@ -906,7 +906,28 @@ export async function GET(request) {
         }
         const founderCapitalSplit = ["Mayank","Krishna"].map(person=>({ person, amount: paiseToRupees(transactions.filter(tx=>tx.type==="capital_contribution" && tx.person===person).reduce((t,tx)=>t+getAmountPaise(tx),0)) }));
         const founderCapitalPaise = founderCapitalSplit.reduce((t,x)=>t+moneyToPaise(x.amount),0);
-        const founderPayableSplit = ["Mayank","Krishna"].map(person=>({ person, amount: paiseToRupees(transactions.filter(tx=>tx.person===person && (tx.type==="founder_loan" || (tx.type==="expense" && (tx.paymentSource==="founder" || tx.account==="Founder")))).reduce((t,tx)=>t+getAmountPaise(tx),0)) }));
+        // Founder payable lifetime hai (sirf is mahine ka nahi): mahine ke
+        // ant tak ke saare loan + jeb se diye kharche − withdrawals/
+        // repayments. Negative matlab founder ne zyada nikaal liya hai.
+        const lifetimeFounderTxs = await OutletTransaction.find({
+            isVoided: { $ne: true },
+            person: { $in: ["Mayank", "Krishna"] },
+            type: { $in: ["founder_loan", "founder_withdrawal", "expense"] },
+            transactionDate: { $gte: CUTOVER_DATE, $lt: effectiveEnd },
+        }).select("person type amount amountPaise paymentSource account").lean();
+        const founderPayableSplit = ["Mayank", "Krishna"].map((person) => {
+            const mine = lifetimeFounderTxs.filter((tx) => tx.person === person);
+            const loansPaise = mine.filter((tx) => tx.type === "founder_loan").reduce((t, tx) => t + getAmountPaise(tx), 0);
+            const pocketPaise = mine.filter((tx) => tx.type === "expense" && (tx.paymentSource === "founder" || tx.account === "Founder")).reduce((t, tx) => t + getAmountPaise(tx), 0);
+            const withdrawalsPaise = mine.filter((tx) => tx.type === "founder_withdrawal").reduce((t, tx) => t + getAmountPaise(tx), 0);
+            return {
+                person,
+                amount: paiseToRupees(loansPaise + pocketPaise - withdrawalsPaise),
+                loans: paiseToRupees(loansPaise),
+                pocketExpenses: paiseToRupees(pocketPaise),
+                withdrawals: paiseToRupees(withdrawalsPaise),
+            };
+        });
         const founderPayablePaise = founderPayableSplit.reduce((t,x)=>t+moneyToPaise(x.amount),0);
         const reconciliation = {
             purchases: paiseToRupees(purchasesPaise),
@@ -1241,8 +1262,12 @@ export async function POST(request) {
                     preview.movement?.unallocatedTransactionAmount || 0
                 );
 
+            // Customer due sirf jaankari hai (informational) — usse month
+            // close nahi rukta. Sirf asli payment-allocation galti rokti hai.
             const salesWithPaymentIssues =
-                preview.movement?.salesWithPaymentIssues || [];
+                (preview.movement?.salesWithPaymentIssues || []).filter(
+                    (issue) => !issue.informational
+                );
 
             if (
                 unallocatedTransactionAmount !== 0 ||

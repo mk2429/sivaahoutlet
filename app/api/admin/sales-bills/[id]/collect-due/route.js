@@ -48,16 +48,16 @@ export async function POST(request, { params }) {
       : new Date();
 
     if (!METHODS.includes(method)) {
-      return NextResponse.json({ error: "Payment method sahi chuno." }, { status: 400 });
+      return NextResponse.json({ error: "Select a valid payment method." }, { status: 400 });
     }
     if (!Number.isFinite(amount) || amount <= 0) {
-      return NextResponse.json({ error: "Amount ₹0 se zyada hona chahiye." }, { status: 400 });
+      return NextResponse.json({ error: "Amount must be greater than ₹0." }, { status: 400 });
     }
     if (Number.isNaN(collectionDate.getTime())) {
-      return NextResponse.json({ error: "Date sahi daalo." }, { status: 400 });
+      return NextResponse.json({ error: "Enter a valid date." }, { status: 400 });
     }
     if (collectionDate.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
-      return NextResponse.json({ error: "Collection date aage ki nahi ho sakti." }, { status: 400 });
+      return NextResponse.json({ error: "Collection date cannot be in the future." }, { status: 400 });
     }
 
     await connectDB();
@@ -153,25 +153,25 @@ export async function POST(request, { params }) {
 
     return NextResponse.json({
       success: true,
-      message: `Bill ${result.billNumber}: ₹${result.collected} due collect ho gaya. Baaki due ₹${result.balance}.`,
+      message: `Bill ${result.billNumber}: ₹${result.collected} due collected. Outstanding due ₹${result.balance}.`,
       details: result,
     });
   } catch (error) {
     console.error("Due collection error:", error);
     if (String(error.message).startsWith("OVERPAY:")) {
       return NextResponse.json(
-        { error: `Due sirf ₹${error.message.split(":")[1]} hai, usse zyada nahi le sakte.` },
+        { error: `The due is only ₹${error.message.split(":")[1]}; you cannot collect more than that.` },
         { status: 400 }
       );
     }
     const messages = {
-      BILL_NOT_FOUND: ["Bill nahi mila.", 404],
-      BILL_CANCELLED: ["Cancelled bill ka due collect nahi hoga.", 409],
-      NO_DUE: ["Is bill ka koi due baaki nahi hai.", 409],
+      BILL_NOT_FOUND: ["Bill not found.", 404],
+      BILL_CANCELLED: ["Due cannot be collected for a cancelled bill.", 409],
+      NO_DUE: ["This bill has no outstanding due.", 409],
     };
     const known = messages[error.message];
     return NextResponse.json(
-      { error: known ? known[0] : "Due collection nahi ho paya. Kuch save nahi hua." },
+      { error: known ? known[0] : "Could not record the due collection. Nothing was saved." },
       { status: known ? known[1] : 500 }
     );
   } finally {

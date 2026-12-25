@@ -31,7 +31,7 @@ export default function OutletAccessPage() {
     <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 20, fontFamily: "system-ui, sans-serif" }}>
       <form onSubmit={submit} style={{ width: "100%", maxWidth: 360, border: "1px solid #e5e7eb", borderRadius: 16, padding: 24 }}>
         <h1 style={{ marginTop: 0, fontSize: 22 }}>Sivaah Outlet</h1>
-        <p style={{ color: "#6b7280" }}>Salesperson PIN daalo. Ek baar daalne par is phone par 30 din chalega.</p>
+        <p style={{ color: "#6b7280" }}>Enter the salesperson PIN. It will remain active on this device for 30 days.</p>
         <input
           type="password"
           inputMode="numeric"

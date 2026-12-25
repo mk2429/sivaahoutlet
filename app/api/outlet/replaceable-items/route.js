@@ -6,12 +6,12 @@ import Product from "@/app/models/Product";
 
 // Bike hue pieces ki list — dono exchange flow yahi use karte hain:
 // - default (7-Day Replace): last 7 days ke sold items
-// - ?scope=all&q=... (Purana Silver Exchange): kitna bhi purana sold item,
+// - ?scope=all&q=... (Old Silver Exchange): kitna bhi purana sold item,
 //   bill number / customer naam / mobile / SKU / item naam se search.
 // Jo piece pehle exchange/return ho chuka hai (isReplaced ya piece status
 // "sold" nahi hai) woh list me nahi aata.
 export async function GET(request) {
-  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     await connectDB();
 
@@ -19,7 +19,11 @@ export async function GET(request) {
     const scopeAll = params.get("scope") === "all";
     const q = (params.get("q") || "").trim();
 
-    const filter = { status: "completed" };
+    const filter = {
+      status: "completed",
+      saleType: { $ne: "wholesale" },
+      "customerSnapshot.name": { $not: /^\s*wholesale\s*$/i },
+    };
     if (!scopeAll) {
       const sevenDaysAgo = new Date();
       sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);

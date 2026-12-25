@@ -53,7 +53,7 @@ export default function PricingInventory() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || "Pricing inventory load nahi hui.");
+        throw new Error(data.message || "Could not load pricing inventory.");
       }
 
       setInventory(data.inventory || []);
@@ -62,7 +62,7 @@ export default function PricingInventory() {
       setReadyPieces(Number(data.readyPieces || 0));
       setLastUpdated(new Date());
     } catch (err) {
-      setError(err.message || "Pricing inventory load nahi hui.");
+      setError(err.message || "Could not load pricing inventory.");
     } finally {
       setLoading(false);
     }
@@ -265,7 +265,7 @@ export default function PricingInventory() {
       ) : filteredInventory.length === 0 ? (
         <div className="rounded-xl border p-10 text-center text-gray-500">
           {inventory.length === 0
-            ? "Outlet mein abhi koi available piece nahi hai."
+            ? "No pieces are currently available at the outlet."
             : "No matching pieces found."}
         </div>
       ) : (

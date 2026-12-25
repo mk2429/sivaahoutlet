@@ -9,6 +9,7 @@ import Customer from "../../../models/Customer";
 import Sale from "../../../models/Sale";
 import InvoiceCounter from "../../../models/InvoiceCounter";
 import JewelleryLedger from "../../../models/JewelleryLedger";
+import SilverRate from "../../../models/SilverRate";
 import { monthLockError } from "../../../../lib/month-lock";
 
 import {
@@ -105,7 +106,22 @@ export async function GET() {
       }
     }
 
-    return NextResponse.json({ pieces: inStockPieces }, { status: 200 });
+    const silverRate = await SilverRate.findOne({ metal: "silver" })
+      .select("ratePerGram updatedAt")
+      .lean();
+
+    return NextResponse.json(
+      {
+        pieces: inStockPieces,
+        silverRate: silverRate
+          ? {
+              ratePerGram: Number(silverRate.ratePerGram || 0),
+              updatedAt: silverRate.updatedAt,
+            }
+          : null,
+      },
+      { status: 200 }
+    );
   } catch (e) {
     console.error("Wholesale pieces fetch error:", e);
     return error(e.message || "Failed to load in-stock pieces.", 500);
@@ -190,6 +206,13 @@ export async function POST(request) {
         return error(`${product.name}: invalid piece weight or batch ID.`);
       }
 
+      if (
+        requested.makingPerGm === "" ||
+        requested.makingPerGm === null ||
+        requested.makingPerGm === undefined
+      ) {
+        return error(`${product.name}: enter making/gm.`);
+      }
       const customMakingPerGm = Number(requested.makingPerGm);
       if (!Number.isFinite(customMakingPerGm) || customMakingPerGm < 0) {
         return error(`${product.name}: enter a valid making/gm.`);
@@ -278,6 +301,72 @@ export async function POST(request) {
       );
     }
 
+    // paymentSummary validation: method sirf asal payment methods
+    // (Split line nahi hota), har line > 0, kul jod = amountPaid, aur
+    // Split par kam se kam 2 alag methods ki lines. Ek hi method ki
+    // do lines method-wise jod di jati hain.
+    if (!Array.isArray(paymentSummary)) {
+      return error("Payment breakdown must be a list of payment lines.");
+    }
+    const lineMethods = ["Cash", "UPI", "Card", "Bank Transfer", "Other"];
+    const mergedSummary = new Map();
+    for (const line of paymentSummary) {
+      const method = String(line?.method || "").trim();
+      const amount = Number(line?.amount);
+      if (!lineMethods.includes(method)) {
+        return error(`Invalid payment method in breakdown: ${method || "(blank)"}.`);
+      }
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return error("Every payment line must be greater than ₹0.");
+      }
+      mergedSummary.set(
+        method,
+        round2((mergedSummary.get(method) || 0) + amount)
+      );
+    }
+    let validPaymentSummary = [...mergedSummary.entries()].map(
+      ([method, amount]) => ({ method, amount })
+    );
+    if (validPaymentSummary.length > 0) {
+      const summaryTotal = round2(
+        validPaymentSummary.reduce((sum, line) => sum + line.amount, 0)
+      );
+      if (Math.abs(summaryTotal - paid) > 0.001) {
+        return error(
+          `Payment breakdown (₹${summaryTotal}) must equal amount received (₹${paid}).`
+        );
+      }
+      if (paymentMethod === "Split" && validPaymentSummary.length < 2) {
+        return error(
+          "Split payment needs at least two payment lines with different methods."
+        );
+      }
+      if (
+        validPaymentSummary.length > 1 &&
+        paymentMethod !== "Split"
+      ) {
+        return error(
+          "Payment breakdown has multiple methods — payment method must be Split."
+        );
+      }
+      if (
+        validPaymentSummary.length === 1 &&
+        paymentMethod !== "Split" &&
+        validPaymentSummary[0].method !== paymentMethod
+      ) {
+        return error(
+          "Payment breakdown method does not match the payment method."
+        );
+      }
+    } else if (paid > 0) {
+      if (paymentMethod === "Split") {
+        return error(
+          "Split payment needs a payment breakdown with at least two lines."
+        );
+      }
+      validPaymentSummary = [{ method: paymentMethod, amount: paid }];
+    }
+
     const totalCostAtSale = round2(
       normalizedItems.reduce((sum, item) => sum + item.costAtSale, 0)
     );
@@ -347,6 +436,7 @@ export async function POST(request) {
         [
           {
             billNumber,
+            saleType: "wholesale",
             silverRateAtSale: activeSilverRate,
             customerId: wholesaleCustomer._id,
             customerSnapshot: {
@@ -371,13 +461,13 @@ export async function POST(request) {
             amountPaid: paid,
             balance: round2(netAmount - paid),
             paymentMethod,
-            paymentSummary: Array.isArray(paymentSummary) ? paymentSummary : [],
-            paymentHistory: (Array.isArray(paymentSummary) && paymentSummary.length
-              ? paymentSummary
-              : paid > 0
-                ? [{ method: paymentMethod === "Split" ? "Other" : paymentMethod, amount: paid }]
-                : []
-            ).map((l) => ({ method: l.method, amount: Number(l.amount), date: new Date(), kind: "initial" })),
+            paymentSummary: validPaymentSummary,
+            paymentHistory: validPaymentSummary.map((l) => ({
+              method: l.method,
+              amount: Number(l.amount),
+              date: new Date(),
+              kind: "initial",
+            })),
             salespersonName: String(
               salespersonName || WHOLESALE_CUSTOMER_NAME
             ),

@@ -191,6 +191,10 @@ export default function Expenses() {
         next.transferToAccount = value === "Cash" ? "Bank" : "Cash";
       }
 
+      if (key === "account" && next.type === "transfer") {
+        next.paymentMethod = value === "Cash" ? "Cash" : "Bank Transfer";
+      }
+
       // Cash payment normally moves Cash; all digital methods move Bank.
       if (key === "paymentMethod") {
         next.account = value === "Cash" ? "Cash" : "Bank";
@@ -218,7 +222,7 @@ const saveTransaction = async (event) => {
       ...form,
       category: form.type === "expense" ? form.category : (CATEGORIES[form.type]?.[0] || "Other"),
       person: ["capital_contribution","founder_loan","founder_withdrawal","expense"].includes(form.type) ? (form.person || "Shared") : (form.type === "supplier_payment" ? "Supplier" : "Shared"),
-      paymentMethod: form.type === "expense" && ["Mayank","Krishna"].includes(form.person) ? "Other" : (form.type === "transfer" ? form.account : form.paymentMethod),
+      paymentMethod: form.type === "expense" && ["Mayank","Krishna"].includes(form.person) ? "Other" : (form.type === "transfer" ? (form.account === "Cash" ? "Cash" : "Bank Transfer") : form.paymentMethod),
       account: form.type === "expense" && ["Mayank","Krishna"].includes(form.person) ? "Founder" : (form.type === "transfer" ? form.account : (form.paymentMethod === "Cash" ? "Cash" : "Bank")),
       amount: Number(form.amount),
       transactionDate: new Date(
@@ -539,9 +543,9 @@ const saveTransaction = async (event) => {
                   note="Funding, not revenue"
                 />
                 <Metric
-                  label="Founder ko dena hai (Payable)"
+                  label="Founder Payable (Lifetime)"
                   value={summary.founderPayable}
-                  note="Founder loan + jeb se diya kharcha"
+                  note="Lifetime: founder loans + expenses paid personally − withdrawals/repayments"
                 />
                 <Metric
                   label="Founder Loans"
@@ -559,20 +563,20 @@ const saveTransaction = async (event) => {
                   note="Not automatically an expense"
                 />
                 <Metric
-                  label="Gross Profit (GST ke bina)"
+                  label="Gross Profit (excl. GST)"
                   value={summary.estimatedProductProfit}
-                  note="Sales GST ke bina − replacement cost"
+                  note="Sales excl. GST − replacement cost"
                   color={summary.estimatedProductProfit < 0 ? "#b91c1c" : "#166534"}
                 />
                 <Metric
-                  label="GST Payable (sarkar ko dena)"
+                  label="GST Payable"
                   value={summary.gstPayable}
-                  note="Profit me nahi gina jata"
+                  note="Excluded from profit"
                 />
                 <Metric
-                  label="Net Profit (silver adjustment ke bina)"
+                  label="Net Profit (before silver adjustment)"
                   value={summary.estimatedOperatingResult}
-                  note="Silver adjustment monthly closing me judta hai"
+                  note="Silver adjustment is included in monthly closing"
                   color={summary.estimatedOperatingResult < 0 ? "#b91c1c" : "#166534"}
                 />
               </div>
@@ -700,13 +704,21 @@ const saveTransaction = async (event) => {
     method: t.paymentMethod || "—",
     account: t.type === "transfer"
       ? `${t.account} → ${t.transferToAccount}`
-      : (t.account === "Founder" || t.paymentSource === "founder" ? "Founder ki jeb se" : t.account),
+      : (t.account === "Founder" || t.paymentSource === "founder" ? "Paid personally by founder" : t.account),
     moneyIn: t.direction === "in" && t.type !== "transfer" ? Number(t.amount) || 0 : 0,
     moneyOut: t.direction === "out" && t.type !== "transfer" ? Number(t.amount) || 0 : 0,
     cashIn: t.direction === "in" && t.account === "Cash" && t.type !== "transfer" ? Number(t.amount) || 0 : 0,
     bankIn: t.direction === "in" && t.account === "Bank" && t.type !== "transfer" ? Number(t.amount) || 0 : 0,
     outstanding: 0,
     isSale: false,
+    // Purchase/bill se linked system entry yahan se void nahi hoti.
+    isSystemLinked: Boolean(
+      t.purchaseId ||
+      t.type === "sale_collection" ||
+      t.category === "Bill Cancel Refund" ||
+      t.reversalOf ||
+      t.reversedBy
+    ),
     original: t,
   }));
 
@@ -870,7 +882,12 @@ const saveTransaction = async (event) => {
                       : "—"}
                   </td>
                   <td style={{ padding: 10 }}>
-                    {!row.isSale && row.original && (
+                    {!row.isSale && row.isSystemLinked && (
+                      <span style={{ color: "#6b7280", fontSize: 11 }} title="System entry linked to a purchase/bill — it cannot be voided here">
+                        System entry
+                      </span>
+                    )}
+                    {!row.isSale && !row.isSystemLinked && row.original && (
                       <button
                         type="button"
                         onClick={() => voidTransaction(row.original)}
@@ -912,9 +929,9 @@ const saveTransaction = async (event) => {
 
           {activeTab === "add" && (
             <form onSubmit={saveTransaction} style={{ ...cardStyle, maxWidth: 850 }}>
-              <h3 style={{ marginTop: 0 }}>Kharcha / Paisa Entry</h3>
+              <h3 style={{ marginTop: 0 }}>Expense / Money Entry</h3>
               <p style={{ color: "#6b7280", fontSize: 12 }}>
-                Roz ka kharcha yahan daalo. Sales ka paisa bill se apne aap aata hai — yahan dobara mat daalo.
+                Record daily expenses here. Sales receipts are recorded automatically from bills — do not enter them again.
               </p>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
@@ -924,22 +941,22 @@ const saveTransaction = async (event) => {
                 </div>
 
                 <div>
-                  <label style={labelStyle}>Entry kis cheez ki hai? *</label>
+                  <label style={labelStyle}>Entry type *</label>
                   <select required value={form.type} onChange={(e) => updateForm("type", e.target.value)} style={inputStyle}>
                     {TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
                   </select>
                 </div>
 
                 <div>
-                  <label style={labelStyle}>Kitna paisa (₹) *</label>
-                  <input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => updateForm("amount", e.target.value)} placeholder="Amount likho" style={inputStyle} />
+                  <label style={labelStyle}>Amount (₹) *</label>
+                  <input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => updateForm("amount", e.target.value)} placeholder="Enter amount" style={inputStyle} />
                 </div>
 
                 {form.type === "expense" && (
                 <div>
-                  <label style={labelStyle}>Kharcha kis cheez ka? *</label>
+                  <label style={labelStyle}>Expense category *</label>
                   <select required value={form.category} onChange={(e) => updateForm("category", e.target.value)} style={inputStyle}>
-                    <option value="">— Category chuno —</option>
+                    <option value="">— Select category —</option>
                     {CATEGORIES.expense.map((category) => <option key={category} value={category}>{category}</option>)}
                   </select>
                 </div>
@@ -947,9 +964,9 @@ const saveTransaction = async (event) => {
 
                 {["capital_contribution","founder_loan","founder_withdrawal"].includes(form.type) && (
                 <div>
-                  <label style={labelStyle}>Founder kaun? *</label>
+                  <label style={labelStyle}>Founder *</label>
                   <select required value={form.person} onChange={(e) => updateForm("person", e.target.value)} style={inputStyle}>
-                    <option value="">— Mayank ya Krishna chuno —</option>
+                    <option value="">— Select Mayank or Krishna —</option>
                     <option value="Mayank">Mayank</option>
                     <option value="Krishna">Krishna</option>
                   </select>
@@ -958,40 +975,40 @@ const saveTransaction = async (event) => {
 
                 {form.type === "expense" && (
                 <div>
-                  <label style={labelStyle}>Paid by — paisa kisne diya? *</label>
+                  <label style={labelStyle}>Paid by *</label>
                   <select required value={form.person} onChange={(e) => updateForm("person", e.target.value)} style={inputStyle}>
-                    <option value="">— Chuno —</option>
-                    <option value="Shared">Outlet se (galla/bank)</option>
-                    <option value="Mayank">Mayank (apni jeb se)</option>
-                    <option value="Krishna">Krishna (apni jeb se)</option>
+                    <option value="">— Select —</option>
+                    <option value="Shared">Outlet (till/bank)</option>
+                    <option value="Mayank">Mayank (paid personally)</option>
+                    <option value="Krishna">Krishna (paid personally)</option>
                   </select>
                 </div>
                 )}
 
                 {form.type === "expense" && ["Mayank","Krishna"].includes(form.person) && (
                 <div>
-                  <label style={labelStyle}>Paisa kahan se gaya?</label>
-                  <input disabled value="Founder ki jeb se" style={{ ...inputStyle, background: "#f3f4f6" }} />
-                  <small style={{ color: "#6b7280" }}>Outlet cash/bank nahi ghatega. {form.person} ke khaate me payable chadhega.</small>
+                  <label style={labelStyle}>Payment source</label>
+                  <input disabled value="Paid personally by founder" style={{ ...inputStyle, background: "#f3f4f6" }} />
+                  <small style={{ color: "#6b7280" }}>Outlet cash/bank will not decrease. The amount will be recorded as payable to {form.person}.</small>
                 </div>
                 )}
                 {form.type !== "transfer" && !(form.type === "expense" && ["Mayank","Krishna"].includes(form.person)) && (
                 <div>
-                  <label style={labelStyle}>Paisa kahan se gaya / kahan aaya? *</label>
+                  <label style={labelStyle}>Payment method *</label>
                   <select required value={form.paymentMethod} onChange={(e) => updateForm("paymentMethod", e.target.value)} style={inputStyle}>
-                    <option value="">— Cash / UPI / Bank chuno —</option>
-                    <option value="Cash">Cash (galla)</option>
-                    <option value="UPI">UPI (bank me)</option>
+                    <option value="">— Select Cash / UPI / Bank —</option>
+                    <option value="Cash">Cash (till)</option>
+                    <option value="UPI">UPI (bank)</option>
                     <option value="Bank Transfer">Bank Transfer</option>
-                    <option value="Card">Card (bank me)</option>
-                    <option value="Other">Other (bank me)</option>
+                    <option value="Card">Card (bank)</option>
+                    <option value="Other">Other (bank)</option>
                   </select>
-                  <small style={{ color: "#6b7280" }}>Cash = galla, baaki sab bank khaate me ginna jayega.</small>
+                  <small style={{ color: "#6b7280" }}>Cash is recorded in the till; all other methods are recorded in the bank account.</small>
                 </div>
                 )}
                 {form.type === "transfer" && (
                 <div>
-                  <label style={labelStyle}>Kahan se nikala? *</label>
+                  <label style={labelStyle}>Transfer from *</label>
                   <select required value={form.account} onChange={(e) => updateForm("account", e.target.value)} style={inputStyle}>
                     {ACCOUNTS.map((account) => <option key={account} value={account}>{account}</option>)}
                   </select>
@@ -1010,13 +1027,13 @@ const saveTransaction = async (event) => {
                 )}
 
                 <div>
-                  <label style={labelStyle}>Bill / Reference number (ho toh)</label>
+                  <label style={labelStyle}>Bill / reference number (optional)</label>
                   <input value={form.reference} onChange={(e) => updateForm("reference", e.target.value)} placeholder="Optional reference" style={inputStyle} />
                 </div>
 
                 <div style={{ gridColumn: "1 / -1" }}>
-                  <label style={labelStyle}>Note (kis liye tha)</label>
-                  <textarea rows={3} value={form.description} onChange={(e) => updateForm("description", e.target.value)} placeholder="Jaise: dukaan ka kiraya, packing ka saaman..." style={{ ...inputStyle, resize: "vertical" }} />
+                  <label style={labelStyle}>Note</label>
+                  <textarea rows={3} value={form.description} onChange={(e) => updateForm("description", e.target.value)} placeholder="For example: shop rent, packing material..." style={{ ...inputStyle, resize: "vertical" }} />
                 </div>
               </div>
 
@@ -1028,18 +1045,18 @@ const saveTransaction = async (event) => {
                 {form.type === "transfer" && "Transfer money between Cash and Bank. It changes both balances, not profit."}
                 {form.type === "opening_balance" && "Enter the starting balance only once. Do not use this to record new funding."}
                 {form.type === "expense" && (["Mayank","Krishna"].includes(form.person)
-                  ? `Kharcha profit me ghatega, outlet cash/bank waisa rahega, aur business ko ${form.person} ko ye paisa dena hoga (Founder Payable).`
-                  : "Kharcha profit me ghatega aur outlet cash/bank se paisa jayega.")}
+                  ? `The expense will reduce profit, outlet cash/bank will remain unchanged, and the business will owe this amount to ${form.person} (Founder Payable).`
+                  : "The expense will reduce profit and be paid from outlet cash/bank.")}
                 {!["capital_contribution", "founder_loan", "founder_withdrawal", "inventory_purchase", "transfer", "opening_balance", "expense"].includes(form.type) && "Enter the actual money movement and a clear reference where possible."}
               </div>
 
               <div style={{ marginTop: 14, fontWeight: 700, color: ["expense","founder_withdrawal","inventory_purchase","supplier_payment","customer_refund","other_outflow"].includes(form.type) ? "#b91c1c" : "#166534" }}>
-                {form.type === "transfer" ? "Cash ↔ Bank transfer (profit par asar nahi)" :
+                {form.type === "transfer" ? "Cash ↔ Bank transfer (no effect on profit)" :
                  ["expense","founder_withdrawal","inventory_purchase","supplier_payment","customer_refund","other_outflow"].includes(form.type)
                    ? (form.type === "expense" && ["Mayank","Krishna"].includes(form.person)
-                       ? `Expense ₹${form.amount || 0} — ${form.person} ki jeb se, outlet cash/bank safe, ${form.person} ko payable`
-                       : `Money OUT — ${form.paymentMethod || "—"} se ₹${form.amount || 0} jayega`)
-                   : `Money IN — ${form.paymentMethod || "—"} me ₹${form.amount || 0} aayega`}
+                       ? `Expense ₹${form.amount || 0} — paid personally by ${form.person}; outlet cash/bank unchanged; payable to ${form.person}`
+                       : `Money OUT — ₹${form.amount || 0} via ${form.paymentMethod || "—"}`)
+                   : `Money IN — ₹${form.amount || 0} via ${form.paymentMethod || "—"}`}
               </div>
               <button type="submit" disabled={saving} style={{
                 marginTop: 16,
@@ -1051,7 +1068,7 @@ const saveTransaction = async (event) => {
                 fontWeight: 650,
                 cursor: saving ? "wait" : "pointer",
               }}>
-                {saving ? "Save ho raha hai..." : "Save karo"}
+                {saving ? "Saving..." : "Save"}
               </button>
             </form>
           )}
@@ -1060,7 +1077,8 @@ const saveTransaction = async (event) => {
             <div style={cardStyle}>
               <h3 style={{ marginTop: 0 }}>Founder Accounts</h3>
               <p style={{ color: "#6b7280", fontSize: 12 }}>
-                Figures reflect the selected date range. Choose All dates for all recorded transactions.
+                Capital, loans, expenses, and withdrawals are shown for the selected date range.
+                Payable is always lifetime: loans + expenses paid personally − withdrawals/repayments.
               </p>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 14 }}>
@@ -1076,12 +1094,15 @@ const saveTransaction = async (event) => {
                       <strong>{money(founder.loansGiven)}</strong>
                     </div>
                     <div style={{ marginBottom: 12 }}>
-                      <div style={{ color: "#6b7280", fontSize: 12 }}>Jeb se diya kharcha</div>
+                      <div style={{ color: "#6b7280", fontSize: 12 }}>Expenses paid personally</div>
                       <strong>{money(founder.expensesPaidFromPocket)}</strong>
                     </div>
                     <div style={{ marginBottom: 12 }}>
-                      <div style={{ color: "#6b7280", fontSize: 12 }}>Business ko dena hai (Payable)</div>
+                      <div style={{ color: "#6b7280", fontSize: 12 }}>Payable by business (Lifetime)</div>
                       <strong>{money(founder.payableToFounder)}</strong>
+                      <div style={{ color: "#6b7280", fontSize: 11, marginTop: 4 }}>
+                        Loans {money(founder.lifetimeLoansGiven)} + personally paid expenses {money(founder.lifetimeExpensesPaidFromPocket)} − withdrawals {money(founder.lifetimeWithdrawals)}
+                      </div>
                     </div>
                     <div>
                       <div style={{ color: "#6b7280", fontSize: 12 }}>Withdrawals</div>

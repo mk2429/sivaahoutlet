@@ -13,6 +13,14 @@ const money = (value) =>
     minimumFractionDigits: 0,
   }).format(Math.round(Number(value) || 0));
 
+const moneyExact = (value) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+    minimumFractionDigits: 2,
+  }).format(Number(value) || 0);
+
 const dateText = (value) =>
   value
     ? new Date(value).toLocaleString("en-IN", {
@@ -206,6 +214,17 @@ function InvoiceContent() {
   }
 
   const tax = sale.taxSnapshot || {};
+  const invoiceTotalExact = Math.round(Number(sale.netAmount) || 0);
+  const taxableValueExact =
+    Number(tax.taxableValue) > 0
+      ? Number(tax.taxableValue)
+      : invoiceTotalExact / (1 + (Number(tax.rate) || 3) / 100);
+  const totalTaxExact = Math.max(0, invoiceTotalExact - taxableValueExact);
+  const cgstExact =
+    Number(tax.igst || 0) > 0 ? 0 : Math.round((totalTaxExact / 2) * 100) / 100;
+  const sgstExact =
+    Number(tax.igst || 0) > 0 ? 0 : totalTaxExact - cgstExact;
+  const igstExact = Number(tax.igst || 0) > 0 ? totalTaxExact : 0;
   const items = sale.items || [];
   const replacedItems = sale.replacedItems || [];
   const replacementCredit = Math.round(Number(sale.replacementCredit) || 0);
@@ -488,23 +507,23 @@ function InvoiceContent() {
 
             <div>
               <span>Taxable value</span>
-              <b>{money(tax.taxableValue)}</b>
+              <b>{moneyExact(taxableValueExact)}</b>
             </div>
 
             <div>
               <span>CGST</span>
-              <b>{money(tax.cgst)}</b>
+              <b>{moneyExact(cgstExact)}</b>
             </div>
 
             <div>
               <span>SGST</span>
-              <b>{money(tax.sgst)}</b>
+              <b>{moneyExact(sgstExact)}</b>
             </div>
 
-            {Number(tax.igst || 0) > 0 && (
+            {igstExact > 0 && (
               <div>
                 <span>IGST</span>
-                <b>{money(tax.igst)}</b>
+                <b>{moneyExact(igstExact)}</b>
               </div>
             )}
 
@@ -567,9 +586,9 @@ function InvoiceContent() {
               lineHeight: 1.7,
             }}
           >
-            <b>EXCHANGE HISAAB ({sale.exchangeDetails.entryNumber})</b>
+            <b>EXCHANGE DETAILS ({sale.exchangeDetails.entryNumber})</b>
             <div>
-              Purana item: {sale.exchangeDetails.oldItemName} · bill weight{" "}
+              Old item: {sale.exchangeDetails.oldItemName} · bill weight{" "}
               {Number(
                 sale.exchangeDetails.billWeight ||
                   sale.exchangeDetails.oldWeight ||
@@ -577,7 +596,7 @@ function InvoiceContent() {
               ).toFixed(3)}
               g
               {Number(sale.exchangeDetails.weightDifference || 0) > 0.001
-                ? ` · tola hua ${Number(sale.exchangeDetails.actualReturnedWeight || sale.exchangeDetails.oldWeight || 0).toFixed(3)}g (kam ${Number(sale.exchangeDetails.weightDifference).toFixed(3)}g${sale.exchangeDetails.weightDifferenceReason ? ` — ${sale.exchangeDetails.weightDifferenceReason}` : ""})`
+                ? ` · weighed ${Number(sale.exchangeDetails.actualReturnedWeight || sale.exchangeDetails.oldWeight || 0).toFixed(3)}g (less ${Number(sale.exchangeDetails.weightDifference).toFixed(3)}g${sale.exchangeDetails.weightDifferenceReason ? ` — ${sale.exchangeDetails.weightDifferenceReason}` : ""})`
                 : ""}
               {Number(sale.exchangeDetails.nonSilverWeight || 0) > 0
                 ? ` − non-silver ${Number(sale.exchangeDetails.nonSilverWeight).toFixed(3)}g`
@@ -594,17 +613,17 @@ function InvoiceContent() {
                 {Number(sale.exchangeDetails.discountAmount || 0) > 0
                   ? ` · Discount: − ${money(sale.exchangeDetails.discountAmount)}`
                   : ""}{" "}
-                · Purana silver minus:{" "}
+                · Less: Old silver value:{" "}
                 {Number(sale.exchangeDetails.creditGrams || 0).toFixed(3)}g × ₹
                 {sale.exchangeDetails.silverRate} = −{" "}
                 {money(sale.exchangeDetails.creditValue)}
                 {Number(sale.exchangeDetails.walletCreditValue || 0) > 0
-                  ? ` · Wallet credit minus: − ${money(sale.exchangeDetails.walletCreditValue)}`
+                  ? ` · Less: Wallet credit: − ${money(sale.exchangeDetails.walletCreditValue)}`
                   : ""}
                 {Number(sale.exchangeDetails.walletRupeesUsed || 0) > 0
                   ? ` · Wallet redeemed: − ${money(sale.exchangeDetails.walletRupeesUsed)}`
                   : ""}{" "}
-                · Customer dega:{" "}
+                · Customer payable:{" "}
                 {money(
                   Math.max(
                     0,
@@ -618,15 +637,15 @@ function InvoiceContent() {
             )}
             {Number(sale.exchangeDetails.surplusRupees || 0) > 0 && (
               <div>
-                Bacha paisa {money(sale.exchangeDetails.surplusRupees)} wallet
-                rupees me carry forward hai (cash me nahi milega).
+                Surplus {money(sale.exchangeDetails.surplusRupees)} has been
+                carried forward to the wallet (not payable in cash).
               </div>
             )}
             {Number(sale.exchangeDetails.walletGramsCredited || 0) > 0 && (
               <div>
-                Bacha credit{" "}
+                Surplus credit{" "}
                 {Number(sale.exchangeDetails.walletGramsCredited).toFixed(3)}g
-                wallet me carry forward hai (cash me nahi milega).
+                has been carried forward to the wallet (not payable in cash).
               </div>
             )}
           </section>
@@ -638,13 +657,13 @@ function InvoiceContent() {
           </p>
           <p>6 Month Plating Warranty · Lifetime Replating ₹199/piece</p>
           <p style={{ fontSize: "11px", lineHeight: 1.6 }}>
-            7 din ke andar bina pehna hua item original bill ke saath badla ja
-            sakta hai. Uske baad exchange par purane item ke pure silver ka
-            pure silver ki keemat aaj ke rate par naye item ki keemat me se
-            minus hoti hai (925 par 92.5% — 10g par 9.25g). Exchange credit
-            cash me nahi milta aur transfer nahi hota;
-            bacha credit agli khareed me chalega. Exchange final hai, reverse
-            nahi hota. Poori policy: sivaah.in/offline-policies
+            Unworn items may be exchanged within 7 days with the original
+            invoice. Thereafter, the pure-silver value of the old item at
+            today&apos;s rate is deducted from the new item price (92.5% for
+            925 silver — 9.25g pure silver for 10g). Exchange credit is not
+            payable in cash or transferable; any surplus will be carried
+            forward. Exchanges are final. Full policy:
+            sivaah.in/offline-policies
           </p>
           <p>Electronically generated invoice</p>
           <b>Thank you for choosing Sivaah.</b>

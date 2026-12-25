@@ -435,13 +435,44 @@ export async function GET(request) {
       })
     );
 
+    // Founder payable lifetime hai (selected period ka nahi): books start
+    // se ab tak ke loan + jeb se diye kharche − withdrawals/repayments.
+    // Negative matlab founder ne payable se zyada nikaal liya hai.
     for (const founder of founderSummary) {
+      const person = founder.person;
+      founder.lifetimeLoansGiven = sum(
+        allTransactions.filter(
+          (t) => t.type === "founder_loan" && t.person === person
+        ),
+        (t) => t.amount
+      );
+      founder.lifetimeExpensesPaidFromPocket = sum(
+        allTransactions.filter(
+          (t) =>
+            t.type === "expense" &&
+            t.person === person &&
+            (t.paymentSource === "founder" || t.account === "Founder")
+        ),
+        (t) => t.amount
+      );
+      founder.lifetimeWithdrawals = sum(
+        allTransactions.filter(
+          (t) => t.type === "founder_withdrawal" && t.person === person
+        ),
+        (t) => t.amount
+      );
+      founder.lifetimeCapitalAdded = sum(
+        allTransactions.filter(
+          (t) => t.type === "capital_contribution" && t.person === person
+        ),
+        (t) => t.amount
+      );
       founder.payableToFounder =
-        founder.loansGiven + founder.expensesPaidFromPocket;
+        founder.lifetimeLoansGiven +
+        founder.lifetimeExpensesPaidFromPocket -
+        founder.lifetimeWithdrawals;
       founder.netFounderBalance =
-        founder.capitalAdded +
-        founder.payableToFounder -
-        founder.withdrawals;
+        founder.lifetimeCapitalAdded + founder.payableToFounder;
     }
 
     return NextResponse.json({
@@ -482,7 +513,7 @@ export async function GET(request) {
       booksStartDate: "2026-10-27",
 
       note:
-        "Books begin on 27 October 2026. Collections payment ki date par ginati hain (due collection apni date par). Profit GST ke bina hai, GST payable alag dikhta hai. Verify opening balances before relying on Cash and Bank balances.",
+        "Books begin on 27 October 2026. Collections are recorded on the payment date (due collections on their collection date). Profit excludes GST; GST payable is shown separately. Verify opening balances before relying on Cash and Bank balances.",
     });
   } catch (error) {
     console.error("Expenses GET error:", error);
@@ -601,7 +632,17 @@ export async function POST(request) {
     const founderPaidExpense =
       type === "expense" && FOUNDERS.includes(person);
 
-    if (!METHODS.includes(paymentMethod)) {
+    // Transfer me method account se banta hai: Cash se nikala to "Cash",
+    // Bank se nikala (Bank -> Cash) to "Bank Transfer". Client "Bank"
+    // bhej de to bhi yahi sahi method save hoga.
+    const effectivePaymentMethod =
+      type === "transfer"
+        ? account === "Cash"
+          ? "Cash"
+          : "Bank Transfer"
+        : paymentMethod;
+
+    if (!METHODS.includes(effectivePaymentMethod)) {
       return errorResponse("Invalid payment method");
     }
 
@@ -645,8 +686,8 @@ export async function POST(request) {
       category: String(category).trim(),
       description: String(description).trim(),
       person,
-      paymentMethod: founderPaidExpense ? "Other" : paymentMethod,
-      // Founder ki jeb se gaya paisa outlet Cash/Bank ko haath nahi lagata.
+      paymentMethod: founderPaidExpense ? "Other" : effectivePaymentMethod,
+      // Paid personally by founder gaya paisa outlet Cash/Bank ko haath nahi lagata.
       account: founderPaidExpense ? "Founder" : account,
       paymentSource: founderPaidExpense ? "founder" : "outlet",
       direction: config.direction,
@@ -685,6 +726,25 @@ export async function POST(request) {
       500
     );
   }
+}
+
+// System se bani/linked entry yahan se void nahi hogi — void karne se
+// purchase/bill ka hisaab ledger se alag ho jayega. Correction usi flow
+// se karo jahan se entry bani thi (purchase / bill cancel / due collection).
+function systemLinkedVoidBlock(tx) {
+  if (tx.purchaseId) {
+    return "This entry is linked to a stock purchase and cannot be voided here. Correct it from the purchase record.";
+  }
+  if (tx.type === "sale_collection") {
+    return "This is a system entry for a due collection linked to a bill and cannot be voided here.";
+  }
+  if (tx.category === "Bill Cancel Refund") {
+    return "This is a system entry for a cancelled-bill refund and cannot be voided here.";
+  }
+  if (tx.reversalOf || tx.reversedBy) {
+    return "This entry is linked to a reversal and cannot be voided here.";
+  }
+  return null;
 }
 
 // ======================================================
@@ -730,6 +790,9 @@ export async function DELETE(request) {
         409
       );
     }
+
+    const voidBlock = systemLinkedVoidBlock(current);
+    if (voidBlock) return errorResponse(voidBlock, 409);
 
     // Month-lock: band mahine ki entry void nahi hogi; correction
     // current khule mahine me karo.

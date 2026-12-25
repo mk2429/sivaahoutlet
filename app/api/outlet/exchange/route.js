@@ -18,6 +18,8 @@ import InvoiceCounter from "@/app/models/InvoiceCounter";
 import JewelleryLedger from "@/app/models/JewelleryLedger";
 import ExchangeEntry from "@/app/models/ExchangeEntry";
 import Discount from "@/app/models/Discount";
+import { discountSkuMatches, isDiscountExpired } from "@/lib/discount";
+import { resolveSalesperson } from "@/lib/salesperson";
 
 // Salesperson sale dashboard (/sale) se chalta hai, outlet PIN auth ke saath.
 // Admin me sirf history hai (/admin/exchange), action wahan nahi hota.
@@ -77,7 +79,7 @@ async function generateEntryNumber(session) {
 
 export async function GET(request) {
   if (!(await hasOutletAccess()))
-    return error("Outlet PIN chahiye. /outlet-access par PIN daalo.", 401);
+    return error("Outlet PIN required. Enter it at /outlet-access.", 401);
   try {
     await connectDB();
     const q = (new URL(request.url).searchParams.get("q") || "").trim();
@@ -90,6 +92,8 @@ export async function GET(request) {
       const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
       const sales = await Sale.find({
         status: "completed",
+        saleType: { $ne: "wholesale" },
+        "customerSnapshot.name": { $not: /^\s*wholesale\s*$/i },
         $or: [
           { billNumber: regex },
           { "customerSnapshot.name": regex },
@@ -125,37 +129,44 @@ export async function GET(request) {
     return NextResponse.json({ success: true, silverRate, oldItems });
   } catch (e) {
     console.error("Exchange GET error:", e);
-    return error(e.message || "Exchange data load nahi hua.", 500);
+    return error(e.message || "Could not load exchange data.", 500);
   }
 }
 
 export async function POST(request) {
   if (!(await hasOutletAccess()))
-    return error("Outlet PIN chahiye. /outlet-access par PIN daalo.", 401);
+    return error("Outlet PIN required. Enter it at /outlet-access.", 401);
   let session;
   try {
     const body = await request.json();
     const mode = body.mode;
     if (!["seven_day", "lifetime_exchange"].includes(mode)) {
-      return error("Mode chuno: 7-day replace ya purana silver exchange. Credit jama ab nahi hota.");
+      return error("Select a mode: 7-day replace or old silver exchange.");
     }
     const allowedMethods = ["Cash", "UPI", "Card", "Bank Transfer", "Other"];
     let paymentMethod = [...allowedMethods, "Split"].includes(body.paymentMethod)
       ? body.paymentMethod
       : "Cash";
-    if (!String(body.salespersonName || "").trim()) {
-      return error("Salesperson chuno.");
+    if (!body.salespersonId && !String(body.salespersonName || "").trim()) {
+      return error("Please select a salesperson.");
     }
     if (body.conditionConfirmed !== true) {
-      return error("Confirm karo: item Sivaah ka 925 hai aur reasonable condition me hai.");
+      return error("Please confirm that the item is Sivaah 925 silver and in reasonable condition.");
     }
 
     await connectDB();
+    const salesperson = await resolveSalesperson({
+      salespersonId: body.salespersonId,
+      salespersonName: body.salespersonName,
+    });
+    if (!salesperson) {
+      return error("Please select a valid salesperson.");
+    }
     const lockError = await monthLockError(new Date());
     if (lockError) return error(lockError, 409);
     const silverRate = await getSilverRate();
     if (!silverRate || silverRate <= 0) {
-      return error("Pehle aaj ka silver rate set karo (Admin → Silver Rate).");
+      return error("Set today's silver rate first (Admin → Silver Rate).");
     }
 
     // ---- Purana item ----
@@ -163,7 +174,7 @@ export async function POST(request) {
     let oldItem = null;
     let oldName = "";
     let oldSku = "";
-    let oldWeight = 0; // asal wapis weight (credit isi par banta hai)
+    let oldWeight = 0; // actual returned weight (credit is based on this)
     let billWeight = 0; // bill par likha weight
     let actualReturnedWeight = 0;
     let weightDifference = 0;
@@ -173,7 +184,7 @@ export async function POST(request) {
     // manual entry nahi hai.
     const oldSource = "bill";
     if (body.oldSource === "manual") {
-      return error("Manual entry band hai — purana item bike hue pieces ki list se chuno.");
+      return error("Manual entry is not available — select the old item from the sold-pieces list.");
     }
     const nonSilverWeight = Math.max(0, Number(body.nonSilverWeight) || 0);
     // Sirf 925 lete/bechte hain — purity fixed 92.5, koi input nahi.
@@ -184,18 +195,24 @@ export async function POST(request) {
         !mongoose.Types.ObjectId.isValid(body.saleId) ||
         !mongoose.Types.ObjectId.isValid(body.pieceId)
       ) {
-        return error("Purana bill/item chuno.");
+        return error("Select the old bill/item.");
       }
       oldSale = await Sale.findById(body.saleId);
       if (!oldSale || oldSale.status !== "completed") {
-        return error("Purana bill nahi mila ya cancelled hai.");
+        return error("Old bill not found or cancelled.");
+      }
+      if (
+        oldSale.saleType === "wholesale" ||
+        /^\s*wholesale\s*$/i.test(oldSale.customerSnapshot?.name || "")
+      ) {
+        return error("Replace/exchange is not available on wholesale bills.");
       }
       oldItem = (oldSale.items || []).find(
         (it) => String(it.pieceId) === String(body.pieceId)
       );
-      if (!oldItem) return error("Ye item us bill par nahi hai.");
+      if (!oldItem) return error("This item is not on that bill.");
       if (oldItem.isReplaced) {
-        return error("Ye item pehle hi exchange ho chuka hai.");
+        return error("This item has already been exchanged.");
       }
       // Piece asal me abhi sold hona chahiye — returned/exchanged piece
       // dobara wapis nahi hoga.
@@ -206,7 +223,7 @@ export async function POST(request) {
         (piece) => String(piece._id) === String(oldItem.pieceId)
       );
       if (!oldPiece || oldPiece.status !== "sold") {
-        return error("Ye piece pehle hi wapis/exchange ho chuka hai — dobara exchange nahi hoga.");
+        return error("This piece has already been returned/exchanged and cannot be exchanged again.");
       }
       oldName = oldItem.name;
       oldSku = oldItem.sku || "";
@@ -222,22 +239,22 @@ export async function POST(request) {
         .trim()
         .slice(0, 500);
       if (!Number.isFinite(actualReturnedWeight) || actualReturnedWeight <= 0) {
-        return error("Wapis item ka tola hua weight sahi daalo (0 se zyada).");
+        return error("Enter a valid weighed weight for the returned item (greater than 0).");
       }
       if (actualReturnedWeight > billWeight + 0.001) {
         return error(
-          `Tola hua weight (${actualReturnedWeight.toFixed(3)}g) bill weight (${billWeight.toFixed(3)}g) se zyada hai — exchange nahi hoga. Weight dobara tolo, phir bhi zyada ho toh Mayank/admin se baat karo.`
+          `Weighed weight (${actualReturnedWeight.toFixed(3)}g) exceeds bill weight (${billWeight.toFixed(3)}g) — exchange cannot proceed. Reweigh the item; if it is still higher, contact the administrator.`
         );
       }
       weightDifference = round3(billWeight - actualReturnedWeight);
       if (weightDifference > 0.001 && !weightDifferenceReason) {
         return error(
-          "Weight bill se kam hai — wajah likho (toota hai / hissa gayab / lock missing jaisa). Bina wajah exchange nahi hoga."
+          "Weight is below the bill weight — enter a reason (for example, broken, missing part, or missing lock). Exchange cannot proceed without a reason."
         );
       }
       if (mode === "seven_day" && weightDifference > 0.001) {
         return error(
-          "Item toota hai ya weight kam hai — 7-day full exchange nahi lagega. 'Purana Silver Exchange' tab se karo, wahan tole hue weight par credit milega."
+          "The item is damaged or underweight, so 7-day full exchange does not apply. Use the Old Silver Exchange tab, where credit is based on the weighed weight."
         );
       }
       oldWeight = actualReturnedWeight;
@@ -255,19 +272,19 @@ export async function POST(request) {
       if (mode === "seven_day") {
         if (!isWithinSevenDays(oldSale.createdAt)) {
           return error(
-            `Bill ${oldSale.billNumber} 7 din se purana hai — lifetime exchange use karo.`
+            `Bill ${oldSale.billNumber} is more than 7 days old — use lifetime exchange.`
           );
         }
         if (body.unusedConfirmed !== true) {
-          return error("7-day exchange ke liye confirm karo ki item bina pehna hua hai.");
+          return error("For 7-day exchange, confirm that the item is unworn.");
         }
       }
     }
     if (!Number.isFinite(oldWeight) || oldWeight <= 0) {
-      return error("Purane item ka weight sahi nahi hai.");
+      return error("Old item weight is invalid.");
     }
     if (nonSilverWeight >= oldWeight) {
-      return error("Stones/non-silver weight tole hue weight se kam hona chahiye.");
+      return error("Stone/non-silver weight must be less than the weighed weight.");
     }
 
     const { netSilverWeight, creditGrams } = calculateCreditGrams({
@@ -277,8 +294,20 @@ export async function POST(request) {
     const creditValue = round2(creditGrams * silverRate);
 
     // ---- Customer ----
+    // Exchange hamesha purane bill wale customer par hi hoga — credit/
+    // wallet kisi aur ke naam nahi jayega. Purana bill walk-in tha
+    // (customerId nahi) toh wallet ke liye customer chuna ja sakta hai.
+    if (
+      oldSale?.customerId &&
+      body.customerId &&
+      String(body.customerId) !== String(oldSale.customerId)
+    ) {
+      return error(
+        `This bill belongs to ${oldSale.customerSnapshot?.name || "another customer"} — exchange must be for the same customer. Change the customer and try again.`
+      );
+    }
     let customer = null;
-    const customerId = body.customerId || oldSale?.customerId || null;
+    const customerId = oldSale?.customerId || body.customerId || null;
     if (customerId && mongoose.Types.ObjectId.isValid(customerId)) {
       customer = await Customer.findById(customerId);
     }
@@ -314,21 +343,21 @@ export async function POST(request) {
         !mongoose.Types.ObjectId.isValid(productId) ||
         !mongoose.Types.ObjectId.isValid(pieceId)
       ) {
-        return error("Naya item stock se chuno.");
+        return error("Select a new item from stock.");
       }
       const product = await Product.findById(productId);
       const piece = product?.pieces?.id(pieceId);
       if (!product || !piece || piece.status !== "inStock") {
-        return error("Naya item stock me nahi hai. Page refresh karo.", 409);
+        return error("The new item is not in stock. Refresh the page.", 409);
       }
       const batch = decodeBatchId(piece.batchId);
-      if (!batch) return error(`${product.name}: batch ID sahi nahi hai.`);
+      if (!batch) return error(`${product.name}: invalid batch ID.`);
       const pricing = calculatePiecePricing({
         weight: piece.weight,
         batch,
         currentSilverRate: silverRate,
       });
-      if (pricing.sp == null) return error("Naye item ki keemat nahi bani.");
+      if (pricing.sp == null) return error("Could not calculate the new item price.");
       // Naye item ki poori selling price (GST sahit) — purana silver
       // isi me se paise me minus hoga. Batch labour cost andar ka
       // hisaab hai, salesperson ko nahi dikhta.
@@ -358,7 +387,7 @@ export async function POST(request) {
           if (discount.startDate && new Date(discount.startDate) > now) {
             return error("This discount has not started yet.");
           }
-          if (discount.endDate && new Date(discount.endDate) < now) {
+          if (isDiscountExpired(discount, now)) {
             return error("This discount has expired.");
           }
           if (newPieceInfo.listPrice < Number(discount.minBillAmount || 0)) {
@@ -371,7 +400,7 @@ export async function POST(request) {
             discount.applicability === "category"
               ? (discount.categories || []).includes(newPieceInfo.product.category)
               : discount.applicability === "sku"
-              ? (discount.skus || []).includes(newPieceInfo.product.sku)
+              ? discountSkuMatches(discount.skus, newPieceInfo.product.sku)
               : true;
           if (!qualifies) {
             return error("This item does not qualify for this discount.");
@@ -405,7 +434,7 @@ export async function POST(request) {
           Math.round(calc.payableByCustomer) - walletRupeesUsed
         );
         if (walletRupeesCredited > 0 && !customer) {
-          return error("Bacha paisa wallet rupees me jayega — customer chuno.");
+          return error("Surplus will be credited to the wallet — select a customer.");
         }
       } else {
         // seven_day: full bill value credit, surplus wallet rupees me
@@ -415,7 +444,7 @@ export async function POST(request) {
           Math.round(fullCredit - newPieceInfo.finalPrice)
         );
         if (walletRupeesCredited > 0 && !customer) {
-          return error("Bacha credit wallet me jayega — customer chuno.");
+          return error("Surplus credit will be added to the wallet — select a customer.");
         }
       }
     }
@@ -490,7 +519,7 @@ export async function POST(request) {
           { session }
         );
         if (upd.modifiedCount !== 1) {
-          throw new Error("Purana piece stock me 'sold' nahi dikha — pehle inventory check karo.");
+          throw new Error("The old piece is not shown as sold in stock — check inventory first.");
         }
         exchangeStockProductId = oldItem.productId;
         exchangeStockPieceId = oldItem.pieceId;
@@ -504,7 +533,7 @@ export async function POST(request) {
           (it) => String(it.pieceId) === String(oldItem.pieceId)
         );
         if (!target || target.isReplaced) {
-          throw new Error("Ye item pehle hi exchange ho chuka hai.");
+          throw new Error("This item has already been exchanged.");
         }
         target.isReplaced = true;
         target.replacedAt = now;
@@ -518,7 +547,7 @@ export async function POST(request) {
         let gramsBalance = round3(Number(custDoc.exchangeCreditGrams) || 0);
         if (walletGramsUsed > 0) {
           if (gramsBalance < walletGramsUsed) {
-            throw new Error("Customer ke wallet me itna credit gram nahi hai.");
+            throw new Error("The customer wallet does not have enough credit grams.");
           }
           gramsBalance = round3(gramsBalance - walletGramsUsed);
           custDoc.exchangeCreditTransactions.push({
@@ -588,7 +617,7 @@ export async function POST(request) {
           { session }
         );
         if (upd.modifiedCount !== 1) {
-          throw new Error("Naya item abhi bik gaya — page refresh karo.");
+          throw new Error("The new item has just been sold — refresh the page.");
         }
         const p = await Product.findById(newPieceInfo.product._id).session(session);
         if (p) {
@@ -626,6 +655,7 @@ export async function POST(request) {
           [
             {
               billNumber,
+              saleType: "exchange",
               silverRateAtSale: silverRate,
               customerId: customer?._id || null,
               customerSnapshot: {
@@ -725,7 +755,7 @@ export async function POST(request) {
                 kind: "initial",
                 note: `Exchange ${entryNumber}`,
               })),
-              salespersonName: String(body.salespersonName || ""),
+              ...salesperson,
               exchangeDetails: {
                 entryNumber,
                 mode,
@@ -800,7 +830,7 @@ export async function POST(request) {
             labourPerGram: 0,
             actualAcquisitionCost: creditValue,
             calculatedSourceCost: creditValue,
-            reason: `Exchange old silver in ${entryNumber} (bill ${billWeight}g, tola hua ${actualReturnedWeight}g${weightDifference > 0.001 ? `, kam ${weightDifference}g: ${weightDifferenceReason}` : ""}, credit ${creditGrams}g pure)`,
+            reason: `Exchange old silver in ${entryNumber} (bill ${billWeight}g, weighed ${actualReturnedWeight}g${weightDifference > 0.001 ? `, less ${weightDifference}g: ${weightDifferenceReason}` : ""}, credit ${creditGrams}g pure)`,
             reference: entryNumber,
           },
         ],
@@ -866,7 +896,7 @@ export async function POST(request) {
             amountPaidByCustomer: amountPaid,
             paymentMethod,
             paymentSummary,
-            salespersonName: String(body.salespersonName || ""),
+            ...salesperson,
             note: String(body.note || "").slice(0, 500),
           },
         ],
@@ -882,13 +912,13 @@ export async function POST(request) {
         sale: savedSale
           ? { id: String(savedSale._id), billNumber: savedSale.billNumber }
           : null,
-        message: `Exchange ho gaya. Bill ${savedSale?.billNumber}. Customer se ₹${amountPaid.toLocaleString("en-IN")} liya${walletRupeesCredited > 0 ? `, bacha ₹${walletRupeesCredited.toLocaleString("en-IN")} wallet rupees me gaya` : ""}.`,
+        message: `Exchange completed. Bill ${savedSale?.billNumber}. Collected ₹${amountPaid.toLocaleString("en-IN")} from the customer${walletRupeesCredited > 0 ? `, surplus ₹${walletRupeesCredited.toLocaleString("en-IN")} credited to the wallet` : ""}.`,
       },
       { status: 201 }
     );
   } catch (e) {
     console.error("Exchange POST error:", e);
-    return error(e.message || "Exchange save nahi hua.", 500);
+    return error(e.message || "Could not save the exchange.", 500);
   } finally {
     if (session) await session.endSession();
   }

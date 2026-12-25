@@ -125,12 +125,12 @@ export default function SalesBills() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || "Bills load nahi ho paaye.");
+        throw new Error(data.message || "Could not load bills.");
       }
 
       setSales(Array.isArray(data.sales) ? data.sales : []);
     } catch (err) {
-      setError(err.message || "Bills load nahi ho paaye.");
+      setError(err.message || "Could not load bills.");
     } finally {
       setLoading(false);
     }
@@ -297,7 +297,7 @@ export default function SalesBills() {
       return;
     }
 
-    const reason = window.prompt("Cancellation reason (required, audit ke liye):");
+    const reason = window.prompt("Cancellation reason (required for audit):");
     if (!reason || !reason.trim()) { setError("Cancellation reason is required."); return; }
     setDeletingId(sale._id);
     setError("");
@@ -318,7 +318,7 @@ export default function SalesBills() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || "Bill delete nahi hua.");
+        throw new Error(data.message || "Could not delete the bill.");
       }
 
       setSales((previous) =>
@@ -329,7 +329,7 @@ export default function SalesBills() {
         data.message || `Bill ${billLabel} deleted successfully.`
       );
     } catch (err) {
-      setError(err.message || "Bill delete nahi hua.");
+      setError(err.message || "Could not delete the bill.");
     } finally {
       setDeletingId("");
     }
@@ -379,25 +379,25 @@ export default function SalesBills() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard
           label="Matching Bills"
-          value={summary.count}
+          value={loading ? "Loading..." : summary.count}
           note="Based on current filters"
         />
 
         <SummaryCard
           label="Total Bill Amount"
-          value={money(summary.amount)}
+          value={loading ? "Loading..." : money(summary.amount)}
           note="Net amount of matching bills"
         />
 
         <SummaryCard
           label="Amount Collected"
-          value={money(summary.paid)}
+          value={loading ? "Loading..." : money(summary.paid)}
           note="Recorded payments"
         />
 
         <SummaryCard
           label="Outstanding Balance"
-          value={money(summary.balance)}
+          value={loading ? "Loading..." : money(summary.balance)}
           note="Recorded balance of matching bills"
         />
       </div>

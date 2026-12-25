@@ -428,12 +428,12 @@ export default function FinancialDashboard() {
 
           <Section
             title="2. Profit calculation"
-            subtitle="Ek hi definition: Sales (GST ke bina) − Replacement cost − Exchange reversal + Silver adjustment − Kharcha = Net profit. GST sarkar ko dena hai, profit nahi."
+            subtitle="One definition: Sales (excl. GST) − Replacement cost − Exchange reversal + Silver adjustment − Expenses = Net profit. GST payable is excluded from profit."
           >
             <div style={styles.profitGrid}>
               <div style={styles.profitPanel}>
                 <div style={styles.profitLine}>
-                  <span>Sales (GST ke bina) · GST payable {money(profit.gstPayable)} alag</span>
+                  <span>Sales (excl. GST) · GST payable {money(profit.gstPayable)} shown separately</span>
                   <strong>{money(profit.salesRevenue)}</strong>
                 </div>
 
@@ -443,7 +443,7 @@ export default function FinancialDashboard() {
                 </div>
 
                 <div style={{ ...styles.profitLine, ...styles.subtotal }}>
-                  <span>Gross profit (maal par munafa)</span>
+                  <span>Gross profit (before expenses and silver adjustment)</span>
                   <strong>{money(profit.operatingMargin)}</strong>
                 </div>
 

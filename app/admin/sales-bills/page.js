@@ -238,7 +238,7 @@ export default function SalesBillsPage() {
     if (amountText === null) return;
     const amount = Number(amountText);
     if (!Number.isFinite(amount) || amount <= 0 || amount > due) {
-      setError(`Amount ₹1 se ${money(due)} ke beech daalo.`);
+      setError(`Enter an amount between ₹1 and ${money(due)}.`);
       return;
     }
     const method = window.prompt(
@@ -262,11 +262,11 @@ export default function SalesBillsPage() {
         }
       );
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Due collection nahi ho paya.");
+      if (!response.ok) throw new Error(data.error || "Could not record the due collection.");
       setMessage(data.message);
       await loadSales();
     } catch (err) {
-      setError(err.message || "Due collection nahi ho paya.");
+      setError(err.message || "Could not record the due collection.");
     } finally {
       setDeletingId("");
     }
@@ -276,7 +276,7 @@ export default function SalesBillsPage() {
     const billNumber = sale.billNumber || sale._id;
 
     const confirmed = window.confirm(
-      `Cancel bill ${billNumber}?\n\nBill record audit ke liye rahega, stock restore hoga, entries reverse hongi.`
+      `Cancel bill ${billNumber}?\n\nThe bill record will be retained for audit, stock will be restored, and entries will be reversed.`
     );
 
     if (!confirmed) return;
@@ -287,7 +287,7 @@ export default function SalesBillsPage() {
 
     if (deleteCode === null || !deleteCode.trim()) return;
 
-    const reason = window.prompt("Cancellation reason (required, audit ke liye):");
+    const reason = window.prompt("Cancellation reason (required for audit):");
     if (!reason || !reason.trim()) return;
     setDeletingId(sale._id);
     setError("");
@@ -353,17 +353,18 @@ export default function SalesBillsPage() {
       <section className="sb-summary">
         <div>
           <span>Filtered Bills</span>
-          <strong>{filteredSales.length.toLocaleString("en-IN")}</strong>
-          <small>{totalPiecesSold.toLocaleString("en-IN")} pieces sold</small>
+          <strong>{loading ? "Loading..." : filteredSales.length.toLocaleString("en-IN")}</strong>
+          <small>{loading ? "Loading..." : `${totalPiecesSold.toLocaleString("en-IN")} pieces sold`}</small>
         </div>
         <div>
           <span>Total Silver Sold</span>
           <strong>
-            {totalSilverWeight.toLocaleString("en-IN", {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 3,
-            })}{" "}
-            g
+            {loading
+              ? "Loading..."
+              : `${totalSilverWeight.toLocaleString("en-IN", {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 3,
+                })} g`}
           </strong>
           <small>
             {totalSilverWeight >= 1000
@@ -373,15 +374,15 @@ export default function SalesBillsPage() {
         </div>
         <div>
           <span>Total Bill Amount</span>
-          <strong>{money(totalAmount)}</strong>
+          <strong>{loading ? "Loading..." : money(totalAmount)}</strong>
           <small>Sum of filtered invoice totals</small>
         </div>
         <div>
-          <span>Total Gross Profit (GST ke bina)</span>
+          <span>Total Gross Profit (excl. GST, before expenses)</span>
           <strong style={{ color: totalProfit >= 0 ? "#15803d" : "#b91c1c" }}>
-            {money(totalProfit)}
+            {loading ? "Loading..." : money(totalProfit)}
           </strong>
-          <small>{overallMarginPct.toFixed(1)}% margin (GST ke bina sales par) · GST payable {money(totalGstPayable)}</small>
+          <small>{loading ? "Loading..." : `${overallMarginPct.toFixed(1)}% margin on sales excl. GST · GST payable ${money(totalGstPayable)}`}</small>
         </div>
       </section>
 
@@ -514,7 +515,7 @@ export default function SalesBillsPage() {
                   <th>Items &amp; Weight</th>
                   <th>Salesperson</th>
                   <th>Bill Amount</th>
-                  <th>Gross Profit (GST ke bina)</th>
+                  <th>Gross Profit (excl. GST)</th>
                   <th>Paid / Balance</th>
                   <th>Status</th>
                   <th>Actions</th>

@@ -5,7 +5,7 @@ export async function POST(request) {
   try {
     if (!outletPinConfigured()) {
       return NextResponse.json(
-        { success: false, message: "OUTLET_PIN server par set nahi hai. Mayank ko bolo Vercel me set kare." },
+        { success: false, message: "OUTLET_PIN is not configured on the server. Please ask the administrator to set it in Vercel." },
         { status: 500 }
       );
     }
@@ -27,7 +27,7 @@ export async function POST(request) {
     return response;
   } catch {
     return NextResponse.json(
-      { success: false, message: "PIN check nahi ho paya." },
+      { success: false, message: "Could not verify the PIN." },
       { status: 400 }
     );
   }

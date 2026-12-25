@@ -25,7 +25,7 @@ export async function GET() {
           id: String(piece._id),
           sku: p.sku || "",
           name: p.name || "",
-          category: p.category || "Bina category",
+          category: p.category || "Uncategorised",
           image: p.image || "",
           weight: Number(piece.weight || 0),
           batchId: piece.batchId || "",
@@ -49,7 +49,7 @@ export async function GET() {
     });
   } catch (error) {
     return NextResponse.json(
-      { success: false, message: error?.message || "Stock load nahi hua" },
+      { success: false, message: error?.message || "Could not load stock" },
       { status: 500 }
     );
   }

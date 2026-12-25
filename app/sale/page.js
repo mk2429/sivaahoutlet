@@ -76,7 +76,11 @@ function getDiscountStatus(discount, context) {
 
   if (discount.applicability === "sku") {
     const matches = selectedPieces.some((piece) =>
-      (discount.skus || []).includes(piece.sku)
+      (discount.skus || []).some(
+        (sku) =>
+          String(sku || "").trim().toUpperCase() ===
+          String(piece.sku || "").trim().toUpperCase()
+      )
     );
 
     if (!matches) {
@@ -146,7 +150,9 @@ export default function SaleDashboard() {
   const [selected, setSelected] = useState([]);
 
   const [discountId, setDiscountId] = useState("");
-  const [salespersonName, setSalespersonName] = useState("");
+  const [salespersonId, setSalespersonId] = useState("");
+  const salespersonName =
+    salespersons.find((person) => person.id === salespersonId)?.name || "";
 
   const [splitPayment, setSplitPayment] = useState(false);
   const [singlePaymentMethod, setSinglePaymentMethod] = useState("Cash");
@@ -182,7 +188,7 @@ export default function SaleDashboard() {
 
       if (optionsResponse.status === 401) {
         window.location.href = "/outlet-access";
-        return;
+        return new Promise(() => {});
       }
       const optionsResult = await optionsResponse.json();
 
@@ -214,14 +220,16 @@ export default function SaleDashboard() {
           : salespersonResult.salespersons || [];
 
         const uniquePeople = people
-          .filter((person) => person && person.name)
+          .filter((person) => person && person.name && (person.id || person._id))
           .map((person) => ({
+            id: String(person.id || person._id),
+            uniqueId: person.uniqueId || "",
             name: String(person.name).trim(),
           }))
           .filter((person) => person.name)
           .filter(
             (person, index, all) =>
-              all.findIndex((p) => p.name === person.name) === index
+              all.findIndex((p) => p.id === person.id) === index
           )
           .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -300,9 +308,14 @@ export default function SaleDashboard() {
     const pieces = !q
       ? data.pieces
       : data.pieces.filter((piece) =>
-          [piece.name, piece.sku, piece.category, piece.batchId].some(
-            (value) => String(value || "").toLowerCase().includes(q)
-          )
+          [
+            piece.name,
+            piece.sku,
+            piece.category,
+            piece.batchId,
+            Number(piece.weight || 0).toFixed(3),
+            String(piece.weight || ""),
+          ].some((value) => String(value || "").toLowerCase().includes(q))
         );
 
     return pieces.slice(0, q ? 150 : 100);
@@ -371,7 +384,11 @@ export default function SaleDashboard() {
             piece.category
           );
         } else if (selectedDiscount.applicability === "sku") {
-          eligible = (selectedDiscount.skus || []).includes(piece.sku);
+          eligible = (selectedDiscount.skus || []).some(
+            (sku) =>
+              String(sku || "").trim().toUpperCase() ===
+              String(piece.sku || "").trim().toUpperCase()
+          );
         }
 
         if (!eligible) return sum;
@@ -461,11 +478,13 @@ export default function SaleDashboard() {
 
   // Final cash/UPI payable at counter
   const finalPayable = isLifetime
-    ? Math.max(
-        0,
-        Math.round(exchangeCalc?.payableByCustomer || 0) -
-          walletRupeesApplied
-      )
+    ? exchangeCalc
+      ? Math.max(
+          0,
+          Math.round(exchangeCalc.payableByCustomer || 0) -
+            walletRupeesApplied
+        )
+      : net
     : Math.max(0, afterReplacement - walletApplied);
 
   const amountPaid = splitPayment
@@ -477,11 +496,38 @@ export default function SaleDashboard() {
     : Math.max(0, Math.round(Number(singlePaymentAmount || 0)));
 
   const balance = Math.max(0, finalPayable - amountPaid);
+  const paymentExceedsPayable = amountPaid > finalPayable;
+  const oldItemError = isLifetime ? validateOldItem() : "";
+  const completionIssues = [
+    !customerId ? "Select a customer" : "",
+    isLifetime && selectedPieces.length !== 1
+      ? "Select one new item"
+      : !isLifetime && selectedPieces.length === 0
+        ? "Select at least one item"
+        : "",
+    isLifetime && !selectedOld ? "Select the old item" : "",
+    isLifetime && selectedOld && oldItemError ? oldItemError : "",
+    isLifetime && silverRate <= 0 ? "Silver rate is unavailable" : "",
+    !salespersonId ? "Select a salesperson" : "",
+    paymentExceedsPayable
+      ? "Total payment cannot exceed the payable amount"
+      : "",
+  ].filter(Boolean);
+  const canComplete = completionIssues.length === 0;
 
   useEffect(() => {
     if (!splitPayment) {
       setSinglePaymentAmount(String(finalPayable));
+      return;
     }
+    // Payable changed (item, discount, replace/exchange or wallet):
+    // reset the split so stale rows can never over-collect.
+    setPayments((previous) =>
+      previous.map((payment, index) => ({
+        ...payment,
+        amount: index === 0 ? String(finalPayable) : "0",
+      }))
+    );
   }, [finalPayable, splitPayment]);
 
   function togglePiece(piece) {
@@ -560,13 +606,13 @@ export default function SaleDashboard() {
     if (!selectedOld)
       return "Select the old item.";
     if (!Number.isFinite(oldWeight) || oldWeight <= 0)
-      return "Weight sahi daalo.";
+      return "Enter a valid weight.";
     if (oldWeight > billWeight + 0.001)
       return "Weight exceeds the bill weight.";
     if (weightDiff > 0.001 && !weightReason.trim())
       return "Enter the reason.";
     if (Number(nonSilverWeight || 0) >= oldWeight && oldWeight > 0)
-      return "Stone weight kam rakho.";
+      return "Stone weight must be less than the item weight.";
     if (!conditionConfirmed)
       return "Confirm the item condition.";
     return "";
@@ -616,6 +662,7 @@ export default function SaleDashboard() {
           paymentMethod,
           paymentSummary,
           amountPaid,
+          salespersonId,
           salespersonName,
         }),
       });
@@ -630,7 +677,7 @@ export default function SaleDashboard() {
         window.location.href = `/sale/invoice/${encodeURIComponent(json.sale.id)}`;
         return;
       }
-      setExchangeMessage(json.message || "Exchange ho gaya.");
+      setExchangeMessage(json.message || "Exchange completed.");
       setSaving(false);
       loadOptions();
     } catch (err) {
@@ -764,7 +811,7 @@ export default function SaleDashboard() {
       window.alert("Please select a customer before creating the bill.");
       return;
     }
-    if (!salespersonName.trim()) {
+    if (!salespersonId || !salespersonName.trim()) {
       window.alert("Please select a salesperson.");
       return;
     }
@@ -854,6 +901,7 @@ export default function SaleDashboard() {
           paymentMethod,
           amountPaid,
           paymentSummary,
+          salespersonId,
           salespersonName,
         }),
       });
@@ -1678,12 +1726,13 @@ export default function SaleDashboard() {
 
           <select
             id="salesperson"
-            value={salespersonName}
-            onChange={(event) => setSalespersonName(event.target.value)}
+            value={salespersonId}
+            onChange={(event) => setSalespersonId(event.target.value)}
+            required
           >
             <option value="">Select salesperson</option>
             {salespersons.map((person) => (
-              <option key={person.name} value={person.name}>
+              <option key={person.id} value={person.id}>
                 {person.name}
               </option>
             ))}
@@ -1822,13 +1871,22 @@ export default function SaleDashboard() {
             </div>
           </div>
 
+          {paymentExceedsPayable && (
+            <div className="sale-alert" role="alert">
+              Total payment cannot exceed the payable amount.
+            </div>
+          )}
+
+          {!canComplete && (
+            <p style={{ color: "#6b7280", fontSize: "12px", margin: "8px 0" }}>
+              {completionIssues.join(" · ")}
+            </p>
+          )}
+
           <button
             className="sale-submit"
             type="submit"
-            disabled={
-              saving ||
-              (exchangeMode === "seven" && selectedPieces.length === 0)
-            }
+            disabled={saving || !canComplete}
           >
             {saving
               ? "Saving…"

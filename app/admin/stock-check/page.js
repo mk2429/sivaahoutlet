@@ -38,8 +38,8 @@ export default function StockCheckPage() {
   const [extraNote, setExtraNote] = useState("");
   const [checker, setChecker] = useState("");
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("Sab");
-  const [view, setView] = useState("sab"); // sab | baaki | missing
+  const [category, setCategory] = useState("All");
+  const [view, setView] = useState("all"); // all | remaining | missing
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [loadedAt, setLoadedAt] = useState("");
@@ -49,7 +49,7 @@ export default function StockCheckPage() {
     try {
       const r = await fetch("/api/admin/stock-check", { cache: "no-store" });
       const d = await r.json();
-      if (!r.ok || !d.success) throw new Error(d.message || "Stock load nahi hua");
+      if (!r.ok || !d.success) throw new Error(d.message || "Could not load stock");
       setPieces(d.pieces || []);
       setLoadedAt(new Date(d.generatedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }));
     } catch (e) { setError(e.message); }
@@ -70,26 +70,26 @@ export default function StockCheckPage() {
     try { localStorage.setItem(KEY, JSON.stringify({ marks, extraNote, checker, savedAt: new Date().toISOString() })); } catch {}
   }, [marks, extraNote, checker]);
 
-  const categories = useMemo(() => ["Sab", ...new Set(pieces.map((p) => p.category))], [pieces]);
+  const categories = useMemo(() => ["All", ...new Set(pieces.map((p) => p.category))], [pieces]);
   const counts = useMemo(() => {
-    const c = { present: 0, missing: 0, damaged: 0, baaki: 0, presentG: 0, missingG: 0, damagedG: 0, baakiG: 0, totalG: 0 };
+    const c = { present: 0, missing: 0, damaged: 0, remaining: 0, presentG: 0, missingG: 0, damagedG: 0, remainingG: 0, totalG: 0 };
     for (const p of pieces) {
       c.totalG += p.weight;
       const m = marks[p.id];
       if (m === "present") { c.present++; c.presentG += p.weight; }
       else if (m === "missing") { c.missing++; c.missingG += p.weight; }
       else if (m === "damaged") { c.damaged++; c.damagedG += p.weight; }
-      else { c.baaki++; c.baakiG += p.weight; }
+      else { c.remaining++; c.remainingG += p.weight; }
     }
     return c;
   }, [pieces, marks]);
 
   const shown = pieces.filter((p) => {
-    if (category !== "Sab" && p.category !== category) return false;
-    if (view === "baaki" && marks[p.id]) return false;
+    if (category !== "All" && p.category !== category) return false;
+    if (view === "remaining" && marks[p.id]) return false;
     if (view === "missing" && marks[p.id] !== "missing" && marks[p.id] !== "damaged") return false;
     const q = search.trim().toLowerCase();
-    return !q || `${p.sku} ${p.name} ${p.category} ${p.batchId} ${p.weight}`.toLowerCase().includes(q);
+    return !q || `${p.sku} ${p.name} ${p.category} ${p.batchId} ${Number(p.weight || 0).toFixed(3)} ${p.weight}`.toLowerCase().includes(q);
   });
 
   const mark = (id, value) =>
@@ -100,48 +100,48 @@ export default function StockCheckPage() {
     });
 
   const reset = () => {
-    if (!window.confirm("Poori check sheet saaf kar dein? Saare tick hat jayenge.")) return;
+    if (!window.confirm("Clear the full check sheet? All marks will be removed.")) return;
     setMarks({}); setExtraNote("");
     try { localStorage.removeItem(KEY); } catch {}
   };
 
-  const done = pieces.length - counts.baaki;
+  const done = pieces.length - counts.remaining;
   const pct = pieces.length ? Math.round((done / pieces.length) * 100) : 0;
 
   return (
     <main className="sc">
       <style>{styles}</style>
       <p style={{ letterSpacing: 2, fontSize: 11, fontWeight: 800, color: "#8b7350", margin: 0 }}>SIVAAH OUTLET</p>
-      <h1>Stock Check Sheet — Ginati</h1>
-      <p className="sub">System me jo pieces hain, ek-ek karke haath me dekho aur tick karo. Ye sheet stock change nahi karti, sirf cross-check hai. {loadedAt && `List bani: ${loadedAt}`}</p>
+      <h1>Stock Check Sheet</h1>
+      <p className="sub">Physically verify each piece in the system and mark its status. This sheet does not change stock; it is for cross-checking only. {loadedAt && `List generated: ${loadedAt}`}</p>
 
       <div className="bar">
         <div className="stats">
-          <div className="stat"><b>{pieces.length}</b><span>Kul pieces<br />{g(counts.totalG)}</span></div>
-          <div className="stat"><b>{counts.present}</b><span>✓ Mil gaya<br />{g(counts.presentG)}</span></div>
-          <div className="stat"><b>{counts.missing}</b><span>✗ Nahi mila<br />{g(counts.missingG)}</span></div>
-          <div className="stat"><b>{counts.damaged}</b><span>⚠ Kharab<br />{g(counts.damagedG)}</span></div>
-          <div className="stat"><b>{counts.baaki}</b><span>Baaki check<br />{g(counts.baakiG)}</span></div>
+          <div className="stat"><b>{pieces.length}</b><span>Total pieces<br />{g(counts.totalG)}</span></div>
+          <div className="stat"><b>{counts.present}</b><span>✓ Present<br />{g(counts.presentG)}</span></div>
+          <div className="stat"><b>{counts.missing}</b><span>✗ Missing<br />{g(counts.missingG)}</span></div>
+          <div className="stat"><b>{counts.damaged}</b><span>⚠ Damaged<br />{g(counts.damagedG)}</span></div>
+          <div className="stat"><b>{counts.remaining}</b><span>Remaining<br />{g(counts.remainingG)}</span></div>
         </div>
         <div className="prog"><i style={{ width: `${pct}%` }} /></div>
-        <p style={{ margin: "6px 0 0", fontWeight: 700 }}>{done} / {pieces.length} check ho gaya ({pct}%) — progress phone me save hota rahega</p>
+        <p style={{ margin: "6px 0 0", fontWeight: 700 }}>{done} / {pieces.length} checked ({pct}%) — progress is saved on this device</p>
         <div className="tools">
-          <input type="search" placeholder="SKU / naam / weight khojo…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input type="search" placeholder="Search SKU, name, category, batch, or weight…" value={search} onChange={(e) => setSearch(e.target.value)} />
           <select value={category} onChange={(e) => setCategory(e.target.value)}>{categories.map((c) => <option key={c}>{c}</option>)}</select>
           <select value={view} onChange={(e) => setView(e.target.value)}>
-            <option value="sab">Sab dikhao</option>
-            <option value="baaki">Sirf baaki</option>
-            <option value="missing">Nahi mila / kharab</option>
+            <option value="all">Show all</option>
+            <option value="remaining">Remaining only</option>
+            <option value="missing">Missing / damaged</option>
           </select>
-          <button onClick={() => window.print()}>🖨 Print sheet</button>
-          <button onClick={load}>↻ List refresh</button>
+          <button onClick={() => window.print()}>Print sheet</button>
+          <button onClick={load}>Refresh list</button>
           <button onClick={reset}>Reset</button>
         </div>
       </div>
 
-      {loading && <p>Stock list aa rahi hai…</p>}
-      {error && <p style={{ color: "#d92d20", fontWeight: 700 }}>Galti: {error} — admin login check karke refresh karo.</p>}
-      {!loading && !error && shown.length === 0 && <p>Is filter me koi piece nahi.</p>}
+      {loading && <p>Loading stock list…</p>}
+      {error && <p style={{ color: "#d92d20", fontWeight: 700 }}>Error: {error} — check the admin login and refresh.</p>}
+      {!loading && !error && shown.length === 0 && <p>No pieces match this filter.</p>}
 
       {shown.map((p, i) => (
         <div key={p.id} className={`row ${marks[p.id] || ""}`}>
@@ -151,28 +151,28 @@ export default function StockCheckPage() {
             <div className="meta">SKU: {p.sku} · {p.category} · <b>{g(p.weight)}</b>{p.batchId ? ` · Batch: ${p.batchId}` : ""}</div>
           </div>
           <div className="acts">
-            <button className={marks[p.id] === "present" ? "on-present" : ""} onClick={() => mark(p.id, "present")}>✓ Hai</button>
-            <button className={marks[p.id] === "missing" ? "on-missing" : ""} onClick={() => mark(p.id, "missing")}>✗ Nahi</button>
-            <button className={marks[p.id] === "damaged" ? "on-damaged" : ""} onClick={() => mark(p.id, "damaged")}>⚠ Kharab</button>
+            <button className={marks[p.id] === "present" ? "on-present" : ""} onClick={() => mark(p.id, "present")}>✓ Present</button>
+            <button className={marks[p.id] === "missing" ? "on-missing" : ""} onClick={() => mark(p.id, "missing")}>✗ Missing</button>
+            <button className={marks[p.id] === "damaged" ? "on-damaged" : ""} onClick={() => mark(p.id, "damaged")}>⚠ Damaged</button>
           </div>
         </div>
       ))}
 
       <section className="summary">
-        <h2 style={{ marginTop: 0 }}>Aakhir ka hisaab</h2>
-        <div>Kul system pieces: <b>{pieces.length} ({g(counts.totalG)})</b></div>
-        <div>✓ Mil gaya: <b>{counts.present} ({g(counts.presentG)})</b></div>
-        <div>✗ Nahi mila: <b>{counts.missing} ({g(counts.missingG)})</b></div>
-        <div>⚠ Kharab mila: <b>{counts.damaged} ({g(counts.damagedG)})</b></div>
-        <div>Baaki check: <b>{counts.baaki} ({g(counts.baakiG)})</b></div>
-        <p className="no-print" style={{ marginBottom: 6 }}><b>Extra piece mila jo list me nahi hai?</b> Neeche likh do (naam, weight, kitne):</p>
+        <h2 style={{ marginTop: 0 }}>Summary</h2>
+        <div>Total system pieces: <b>{pieces.length} ({g(counts.totalG)})</b></div>
+        <div>✓ Present: <b>{counts.present} ({g(counts.presentG)})</b></div>
+        <div>✗ Missing: <b>{counts.missing} ({g(counts.missingG)})</b></div>
+        <div>⚠ Damaged: <b>{counts.damaged} ({g(counts.damagedG)})</b></div>
+        <div>Remaining: <b>{counts.remaining} ({g(counts.remainingG)})</b></div>
+        <p className="no-print" style={{ marginBottom: 6 }}><b>Found an extra piece that is not in the list?</b> Record it below (name, weight, quantity):</p>
         <textarea className="no-print" value={extraNote} onChange={(e) => setExtraNote(e.target.value)} placeholder="Extra: …" />
         {extraNote && <div>Extra note: {extraNote}</div>}
-        <p className="no-print" style={{ marginBottom: 6 }}><b>Ginati karne wale ka naam:</b></p>
-        <input className="no-print" style={{ width: "100%", boxSizing: "border-box" }} value={checker} onChange={(e) => setChecker(e.target.value)} placeholder="Naam" />
-        {checker && <div>Ginati: {checker}</div>}
-        <p style={{ color: "#667085" }}>Note: Nahi mila / kharab tick karne se system stock apne aap nahi ghatega. Mayank summary dekh kar faisla karega.</p>
-        <button className="primary no-print" onClick={() => window.print()}>🖨 Summary + sheet print karo</button>
+        <p className="no-print" style={{ marginBottom: 6 }}><b>Checked by:</b></p>
+        <input className="no-print" style={{ width: "100%", boxSizing: "border-box" }} value={checker} onChange={(e) => setChecker(e.target.value)} placeholder="Name" />
+        {checker && <div>Checked by: {checker}</div>}
+        <p style={{ color: "#667085" }}>Note: Marking a piece missing or damaged does not automatically change system stock. Review the summary before making adjustments.</p>
+        <button className="primary no-print" onClick={() => window.print()}>Print summary and sheet</button>
       </section>
     </main>
   );

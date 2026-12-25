@@ -344,7 +344,15 @@ export default function SilverMatchingPage() {
 
   // Read-only FIFO preview.
   const preview = useMemo(() => {
-    const sales = (data?.unmatchedSales || []).map(
+    // Server POST skips zero/missing-rate sales — preview must too,
+    // warna preview allocation aur actual match alag honge.
+    const sales = (data?.unmatchedSales || [])
+      .filter(
+        (item) =>
+          item.rateAvailable !== false &&
+          Number(item.saleSilverRatePerGram) > 0
+      )
+      .map(
       (item) => ({
         type: "sale",
         date: new Date(item.saleDate || 0),
@@ -593,7 +601,7 @@ export default function SilverMatchingPage() {
               : grams(summary.eligibleReplacementGrams)}
           </div>
           <div className="sm-card-note">
-            Received stock with a valid silver rate
+            Grams currently matchable in the FIFO simulation (same-day rule; an older receipt does not match a later sale)
           </div>
         </article>
 
@@ -679,7 +687,14 @@ export default function SilverMatchingPage() {
                     </td>
 
                     <td>
-                      {money(item.saleSilverRatePerGram)}/g
+                      {item.rateAvailable === false ||
+                      !(Number(item.saleSilverRatePerGram) > 0) ? (
+                        <span className="sm-muted">
+                          No rate — match skip hoga
+                        </span>
+                      ) : (
+                        <>{money(item.saleSilverRatePerGram)}/g</>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -875,13 +890,19 @@ export default function SilverMatchingPage() {
           are not part of this silver-rate adjustment.
         </div>
 
-        {Number(summary.totalUnmatchedGrams || 0) >
-          Number(summary.eligibleReplacementGrams || 0) && (
+        {Number(summary.simulatedRemainingUnmatchedGrams || 0) > 0 && (
           <div className="sm-alert warning">
-            Replacement stock is insufficient to cover all
-            sold grams. FIFO will match only the available
-            eligible quantity; the remaining grams stay
-            unmatched.
+            After simulation, {" "}{grams(summary.simulatedRemainingUnmatchedGrams)} will remain unmatched — eligible replacement stock is insufficient or the receipt predates the sale. FIFO will match only the simulated quantity.
+          </div>
+        )}
+
+        {(Number(summary.skippedSalesWithoutRate || 0) > 0 ||
+          Number(summary.skippedReceiptsWithoutRate || 0) > 0) && (
+          <div className="sm-alert warning">
+            Entries with a zero or missing rate will not match:{" "}
+            {Number(summary.skippedSalesWithoutRate || 0)} sale(s),{" "}
+            {Number(summary.skippedReceiptsWithoutRate || 0)} receipt(s).
+            Correct their silver rates first.
           </div>
         )}
 

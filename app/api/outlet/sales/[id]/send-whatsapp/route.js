@@ -11,7 +11,7 @@ export async function POST(request, { params }) {
   try {
     if (!(await hasOutletAccess())) {
       return NextResponse.json(
-        { error: "Outlet PIN chahiye. /outlet-access par PIN daalo." },
+        { error: "Outlet PIN required. Enter it at /outlet-access." },
         { status: 401 }
       );
     }
@@ -27,7 +27,7 @@ export async function POST(request, { params }) {
     }
     if (sale.status === "cancelled") {
       return NextResponse.json(
-        { error: "Cancelled bill WhatsApp par nahi bhejna." },
+        { error: "A cancelled bill cannot be sent on WhatsApp." },
         { status: 409 }
       );
     }
@@ -35,7 +35,7 @@ export async function POST(request, { params }) {
     const customerPhone = String(sale.customerSnapshot?.whatsappNumber || "").replace(/\D/g, "");
     if (customerPhone.length < 10) {
       return NextResponse.json(
-        { error: "Bill par customer ka sahi WhatsApp number nahi hai." },
+        { error: "The bill does not have a valid customer WhatsApp number." },
         { status: 400 }
       );
     }

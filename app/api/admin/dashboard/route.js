@@ -41,32 +41,6 @@ const num = (value) => {
   return Number.isFinite(result) ? result : 0;
 };
 
-function getPaymentBreakdown(sale) {
-  const paid = Math.max(0, num(sale.amountPaid));
-  const rows = Array.isArray(sale.paymentSummary)
-    ? sale.paymentSummary
-    : [];
-
-  const total = rows.reduce(
-    (sum, row) => sum + Math.max(0, num(row.amount)),
-    0
-  );
-
-  if (rows.length && Math.abs(total - paid) < 0.02) {
-    return rows.map((row) => ({
-      method: String(row.method || "").toLowerCase(),
-      amount: Math.max(0, num(row.amount)),
-    }));
-  }
-
-  return paid > 0
-    ? [{
-        method: String(sale.paymentMethod || "").toLowerCase(),
-        amount: paid,
-      }]
-    : [];
-}
-
 export async function GET() {
   try {
     const cookieStore = await cookies();
@@ -84,10 +58,18 @@ export async function GET() {
     const { day, start, end } = getTodayRange();
 
     const yesterdayStart = new Date(start.getTime() - 24*60*60*1000);
-    const [sales, products, yesterdaySales, lastSale] = await Promise.all([
+    const [sales, receiptSales, products, yesterdaySales, lastSale] = await Promise.all([
       Sale.find({
         status: "completed",
         createdAt: { $gte: start, $lte: end },
+      }).lean(),
+      // Aaj paisa aaya ho: aaj ka bill ya purane bill ki due collection.
+      Sale.find({
+        status: "completed",
+        $or: [
+          { createdAt: { $gte: start, $lte: end } },
+          { "paymentHistory.date": { $gte: start, $lte: end } },
+        ],
       }).lean(),
       Product.find({ active: { $ne: false } })
         .select("pieces")
@@ -101,21 +83,21 @@ export async function GET() {
       0
     );
 
-    let cashReceived = 0;
-    let upiReceived = 0;
-    let totalReceived = 0;
-
-    for (const sale of sales) {
-      for (const payment of getPaymentBreakdown(sale)) {
-        totalReceived += payment.amount;
-
-        if (payment.method === "cash") {
-          cashReceived += payment.amount;
-        } else if (payment.method === "upi") {
-          upiReceived += payment.amount;
-        }
-      }
-    }
+    // Receipts dated payment lines se hi — amountPaid kul jama hai,
+    // use ginne se due collection do baar / galat din me gin jati hai.
+    const receiptLines = paymentsInPeriod(receiptSales, start, end);
+    const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+    const cashReceived = round2(
+      receiptLines
+        .filter((l) => String(l.method || "").toLowerCase() === "cash")
+        .reduce((sum, l) => sum + l.amount, 0)
+    );
+    const upiReceived = round2(
+      receiptLines
+        .filter((l) => String(l.method || "").toLowerCase() === "upi")
+        .reduce((sum, l) => sum + l.amount, 0)
+    );
+    const totalReceived = collectionTotals(receiptLines).total;
 
     const outletPieces = products.reduce(
       (total, product) =>
@@ -130,7 +112,8 @@ export async function GET() {
     // − replacement cost − exchange reversal. Kharcha/silver adjustment
     // din ke hisaab me nahi, woh monthly closing me aata hai.
     const summary = profitSummary(sales);
-    const instantProfit = summary.grossProfit ?? 0;
+    // Cost unknown ho toh profit null (unknown) — 0 dikhana jhooth hai.
+    const instantProfit = summary.grossProfit;
     const itemsWithUnknownCost = summary.missingCostItems;
     const soldPiecesCount = sales.reduce((n, sale) => n + (sale.items || []).length, 0);
 

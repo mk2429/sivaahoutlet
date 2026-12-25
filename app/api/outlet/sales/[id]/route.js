@@ -7,7 +7,7 @@ import connectDB from "../../../../../lib/db";
 import Sale from "../../../../models/Sale";
 
 export async function GET(request, { params }) {
-  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   try {
     const { id } = await params;
 

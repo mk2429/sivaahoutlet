@@ -55,7 +55,7 @@ const ReplacedItemSnapshotSchema = new mongoose.Schema(
     name: { type: String, required: true },
     sku: { type: String, default: "" },
     batchId: { type: String, default: "" },
-    weight: { type: Number, required: true, min: 0 }, // asal wapis weight
+    weight: { type: Number, required: true, min: 0 }, // actual returned weight
     billWeight: { type: Number, default: 0, min: 0 },
     actualReturnedWeight: { type: Number, default: 0, min: 0 },
     weightDifference: { type: Number, default: 0 },
@@ -143,6 +143,16 @@ const SaleSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 0,
+    },
+
+    // Bill kis type ka hai. Wholesale bill replace/exchange me nahi
+    // aayega. Purane bills me ye field nahi hai — woh retail mane
+    // jate hain (wholesale purane bill customer naam se pehchane jate
+    // hain jahan zaroori hai).
+    saleType: {
+      type: String,
+      enum: ["retail", "wholesale", "exchange"],
+      default: "retail",
     },
 
     customerId: {
@@ -253,7 +263,7 @@ const SaleSchema = new mongoose.Schema(
       entryNumber: { type: String, default: "" },
       mode: { type: String, default: "" },
       oldItemName: { type: String, default: "" },
-      oldWeight: { type: Number, default: 0 }, // asal wapis weight
+      oldWeight: { type: Number, default: 0 }, // actual returned weight
       billWeight: { type: Number, default: 0 },
       actualReturnedWeight: { type: Number, default: 0 },
       weightDifference: { type: Number, default: 0 },
@@ -282,6 +292,13 @@ const SaleSchema = new mongoose.Schema(
     refundAmount: { type: Number, default: 0, min: 0 },
     refundedAt: { type: Date, default: null },
 
+    salespersonId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Salesperson",
+      default: null,
+      index: true,
+    },
+    salespersonUniqueId: { type: String, default: "" },
     salespersonName: { type: String, default: "" },
 
     cancellationReason: { type: String, trim: true, maxlength: 500, default: "" },

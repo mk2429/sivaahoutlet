@@ -11,7 +11,7 @@ const grams = (v) => `${(Number(v) || 0).toFixed(3)}g`;
 
 const MODE_LABEL = {
   seven_day: "7-Day Exchange",
-  lifetime_exchange: "Purana Silver Exchange",
+  lifetime_exchange: "Old Silver Exchange",
   credit_only: "Credit Jama",
 };
 
@@ -26,10 +26,10 @@ export default function ExchangeHistoryPage() {
         const res = await fetch("/api/admin/exchange", { cache: "no-store" });
         const json = await res.json();
         if (!res.ok || !json.success)
-          throw new Error(json.error || "History load nahi hui");
+          throw new Error(json.error || "Could not load history");
         setEntries(json.entries || []);
       } catch (e) {
-        setError(e.message || "History load nahi hui");
+        setError(e.message || "Could not load history");
       } finally {
         setLoading(false);
       }
@@ -41,15 +41,13 @@ export default function ExchangeHistoryPage() {
       <Link href="/admin">← Admin</Link>
       <h1 style={{ margin: "12px 0 4px" }}>Silver Exchange — History</h1>
       <p style={{ color: "#6b7280", marginTop: 0 }}>
-        Exchange yahan se nahi hota. Salesperson sale dashboard (
-        <Link href="/sale">/sale</Link>) ke Replace / Exchange section se karta
-        hai. Yahan sirf record dikhta hai.
+        Exchanges are not completed here. Salespersons use Replace / Exchange on the sale dashboard (<Link href="/sale">/sale</Link>). This page shows records only.
       </p>
 
       {loading && <p>Loading…</p>}
       {error && <p style={{ color: "#b91c1c" }}>{error}</p>}
       {!loading && !error && entries.length === 0 && (
-        <p>Abhi tak koi exchange nahi hua.</p>
+        <p>No exchanges have been recorded yet.</p>
       )}
 
       <div style={{ display: "grid", gap: 10 }}>
@@ -85,10 +83,10 @@ export default function ExchangeHistoryPage() {
               {e.salespersonName || "—"}
             </div>
             <div style={{ color: "#374151" }}>
-              Purana: {e.oldItemName} bill weight{" "}
+              Old item: {e.oldItemName} · bill weight{" "}
               {grams(e.billWeight || e.oldWeight)}
               {Number(e.weightDifference || 0) > 0.001
-                ? ` · tola hua ${grams(e.actualReturnedWeight || e.oldWeight)} (kam ${grams(e.weightDifference)}${e.weightDifferenceReason ? ` — ${e.weightDifferenceReason}` : ""})`
+                ? ` · weighed ${grams(e.actualReturnedWeight || e.oldWeight)} (less ${grams(e.weightDifference)}${e.weightDifferenceReason ? ` — ${e.weightDifferenceReason}` : ""})`
                 : ""}{" "}
               (bill {e.originalBillNumber || "—"}) → credit{" "}
               {grams(e.creditGrams)} pure silver
@@ -99,7 +97,7 @@ export default function ExchangeHistoryPage() {
                 {e.newBillNumber} · customer ne diya{" "}
                 {money(e.amountPaidByCustomer)}
                 {e.newItemPrice > 0
-                  ? ` · naya ${money(e.newItemPrice)} − purana silver ${grams(e.creditGrams)} × ₹${e.silverRate} = − ${money(e.creditValue)}`
+                  ? ` · new item ${money(e.newItemPrice)} − old silver ${grams(e.creditGrams)} × ₹${e.silverRate} = − ${money(e.creditValue)}`
                   : ""}
                 {e.surplusRupees > 0
                   ? ` · bacha ${money(e.surplusRupees)} wallet rupees me`

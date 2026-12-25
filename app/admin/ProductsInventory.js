@@ -166,7 +166,7 @@ export default function ProductsInventory() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || "Products load nahi hue.");
+        throw new Error(data.message || "Could not load products.");
       }
 
       setProducts(
@@ -179,7 +179,7 @@ export default function ProductsInventory() {
         }))
       );
     } catch (err) {
-      setError(err.message || "Products load nahi hue.");
+      setError(err.message || "Could not load products.");
     } finally {
       setLoading(false);
     }
@@ -752,7 +752,7 @@ export default function ProductsInventory() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || "Purchase save nahi hui.");
+        throw new Error(data.message || "Could not save the purchase.");
       }
 
       const summary = data.purchaseSummary || {};
@@ -768,12 +768,12 @@ export default function ProductsInventory() {
 
       setSelectedProducts([]);
       setPurchase(emptyPurchase());
-      setPayments([{ method: "Cash", amount: "" }]);
+      setPayments([{ method: "Cash", amount: "", source: "founder", silverGrams: "", silverRatePerGram: "" }]);
       setProductSearch("");
 
       await loadProducts();
     } catch (err) {
-      setError(err.message || "Purchase save nahi hui.");
+      setError(err.message || "Could not save the purchase.");
     } finally {
       setSaving(false);
     }

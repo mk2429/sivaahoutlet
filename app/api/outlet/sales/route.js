@@ -10,6 +10,8 @@ import Sale from "../../../models/Sale";
 import InvoiceCounter from "../../../models/InvoiceCounter";
 import JewelleryLedger from "../../../models/JewelleryLedger";
 import { monthLockError } from "../../../../lib/month-lock";
+import { discountSkuMatches, isDiscountExpired } from "../../../../lib/discount";
+import { resolveSalesperson } from "@/lib/salesperson";
 
 import {
   PACKAGING_COST,
@@ -47,7 +49,7 @@ async function generateInvoiceNumber() {
 }
 
 export async function POST(request) {
-  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN chahiye. /outlet-access par PIN daalo.", message: "Outlet PIN chahiye." }, { status: 401 });
+  if (!(await hasOutletAccess())) return NextResponse.json({ success: false, error: "Outlet PIN required. Enter it at /outlet-access.", message: "Outlet PIN required." }, { status: 401 });
   let session;
 
   try {
@@ -62,6 +64,7 @@ export async function POST(request) {
       paymentMethod = "Cash",
       paymentSummary = [],
       amountPaid,
+      salespersonId = null,
       salespersonName = "",
     } = body;
 
@@ -83,6 +86,14 @@ export async function POST(request) {
     }
 
     await connectDB();
+
+    const salesperson = await resolveSalesperson({
+      salespersonId,
+      salespersonName,
+    });
+    if (!salesperson) {
+      return error("Please select a valid salesperson.");
+    }
 
     // Month-lock: sale date is today; if this month is already closed, reject.
     const lockError = await monthLockError(new Date());
@@ -211,6 +222,23 @@ export async function POST(request) {
           return error("Original invoice for replacement was not found.");
         }
 
+        if (
+          oldSale.saleType === "wholesale" ||
+          /^\s*wholesale\s*$/i.test(oldSale.customerSnapshot?.name || "")
+        ) {
+          return error("Replace/exchange is not available on wholesale bills.");
+        }
+
+        if (
+          oldSale.customerId &&
+          customerId &&
+          String(customerId) !== String(oldSale.customerId)
+        ) {
+          return error(
+            `Bill ${oldSale.billNumber} belongs to ${oldSale.customerSnapshot?.name || "another customer"} — replacement must be for the same customer.`
+          );
+        }
+
         if (new Date(oldSale.createdAt) < sevenDaysAgo) {
           return error(
             `Invoice ${oldSale.billNumber} is older than 7 days and cannot be replaced.`
@@ -334,7 +362,7 @@ export async function POST(request) {
         return error("This discount has not started yet.");
       }
 
-      if (discount.endDate && new Date(discount.endDate) < now) {
+      if (isDiscountExpired(discount, now)) {
         return error("This discount has expired.");
       }
 
@@ -352,7 +380,7 @@ export async function POST(request) {
         }
 
         if (discount.applicability === "sku") {
-          return (discount.skus || []).includes(item.sku);
+          return discountSkuMatches(discount.skus, item.sku);
         }
 
         return true;
@@ -582,6 +610,7 @@ export async function POST(request) {
         [
           {
             billNumber,
+            saleType: validatedReplacements.length ? "exchange" : "retail",
             silverRateAtSale: currentRate,
             customerId: customer?._id || null,
             customerSnapshot: {
@@ -631,7 +660,7 @@ export async function POST(request) {
                 ? [{ method: paymentMethod === "Split" ? "Other" : paymentMethod, amount: paid }]
                 : []
             ).map((l) => ({ method: l.method, amount: Number(l.amount), date: new Date(), kind: "initial" })),
-            salespersonName: String(salespersonName || ""),
+            ...salesperson,
             status: "completed",
           },
         ],

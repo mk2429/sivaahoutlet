@@ -8,7 +8,7 @@ import Sale from "../../../models/Sale";
 import Product from "../../../models/Product";
 import SilverMatch from "../../../models/SilverMatch";
 import OutletTransaction from "../../../models/OutletTransaction";
-import { billProfit, itemProfitExGst, profitSummary, PROFIT_FORMULA_HINGLISH } from "../../../../lib/profit";
+import { billProfit, itemProfitExGst, profitSummary, PROFIT_FORMULA } from "../../../../lib/profit";
 
 function num(value) {
   const n = Number(value);
@@ -223,6 +223,32 @@ export async function GET(request) {
       account: entry.account || "—",
     }));
 
+    // 2b. Other income in the selected period (profit me judta hai).
+    const otherIncomeTransactions = await OutletTransaction.find({
+      isVoided: { $ne: true },
+      profitTreatment: "income",
+      transactionDate: { $gte: startDate, $lte: endDate },
+    })
+      .sort({ transactionDate: -1 })
+      .lean();
+
+    const otherIncome = money(
+      otherIncomeTransactions.reduce(
+        (sum, entry) => sum + num(entry.amount),
+        0
+      )
+    );
+
+    const otherIncomeRows = otherIncomeTransactions.map((entry) => ({
+      _id: String(entry._id),
+      date: entry.transactionDate,
+      category: entry.category || "Other Income",
+      description: entry.description || "",
+      amount: money(entry.amount),
+      paymentMethod: entry.paymentMethod || "—",
+      account: entry.account || "—",
+    }));
+
     // 3. Confirmed silver matches in the selected period.
     // Match adjustments belong to matchDate, not the original sale date.
     const confirmedMatches = await SilverMatch.find({
@@ -299,13 +325,24 @@ export async function GET(request) {
     for (const bill of bills) addBillToTotals(summary, bill);
 
     const operatingMargin = money(summary.operatingMargin);
-    const realProfit = money(
-      operatingMargin + confirmedSilverAdjustment - expenses
-    );
     const periodProfit = profitSummary(sales, {
       expenses,
+      otherIncome,
       silverAdjustment: confirmedSilverAdjustment,
     });
+    // Headline net tabhi dikhega jab profit data pura ho. Kuch item ka
+    // sale-time cost snapshot missing hai to net null — aadha profit
+    // pura bolke nahi dikhana.
+    const profitDataComplete =
+      summary.itemsMissingProfit === 0 && periodProfit.netProfit != null;
+    const realProfit = profitDataComplete
+      ? money(
+          operatingMargin +
+            otherIncome +
+            confirmedSilverAdjustment -
+            expenses
+        )
+      : null;
 
     // 6. Daily sales and operating margin.
     const dailyMap = new Map();
@@ -522,11 +559,12 @@ export async function GET(request) {
         replacementCost: periodProfit.replacementCost,
         confirmedSilverAdjustment,
         expenses,
+        otherIncome,
         realProfit,
         silverSoldGrams: round3(summary.totalWeight),
         matchedGramsInPeriod,
         unmatchedSoldGrams,
-        profitDataComplete: summary.itemsMissingProfit === 0,
+        profitDataComplete,
         profitDataWarning:
           summary.itemsMissingProfit > 0
             ? `${summary.itemsMissingProfit} sold item(s) have no saved sale-time profit snapshot. Their profit is excluded rather than guessed.`
@@ -545,6 +583,12 @@ export async function GET(request) {
         total: expenses,
         count: expenseRows.length,
         rows: expenseRows,
+      },
+
+      otherIncome: {
+        total: otherIncome,
+        count: otherIncomeRows.length,
+        rows: otherIncomeRows,
       },
 
       daily,
@@ -566,10 +610,10 @@ export async function GET(request) {
       paymentBreakdown,
       salespersons,
 
-      profitFormula: PROFIT_FORMULA_HINGLISH,
+      profitFormula: PROFIT_FORMULA,
 
       note:
-        "Profit GST ke bina hai (lib/profit.js ek hi definition). GST payable alag dikhta hai. Silver adjustment match date par ginata hai. Unmatched silver confirmed profit nahi hai.",
+        "Profit excludes GST (one definition in lib/profit.js). GST payable is shown separately. Other income is included in profit. Silver adjustment is recorded on the match date. Unmatched silver is not confirmed profit. If profit data is incomplete, headline net profit is shown as unavailable.",
     });
   } catch (error) {
     console.error("Admin reports error:", error);
