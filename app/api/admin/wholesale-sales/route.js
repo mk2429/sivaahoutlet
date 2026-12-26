@@ -14,7 +14,6 @@ import { monthLockError } from "../../../../lib/month-lock";
 import { validatePaymentSummary } from "../../../../lib/payments";
 
 import {
-  PACKAGING_COST,
   decodeBatchId,
   calculatePiecePricing,
 } from "@/lib/pricing";
@@ -175,7 +174,8 @@ export async function POST(request) {
     const normalizedItems = [];
     const seenPieces = new Set();
 
-    // 1. Validate pieces & calculate wholesale selling price + cost (with PACKAGING_COST) + exact profit
+    // 1. Validate pieces & calculate wholesale selling price + cost.
+    // Wholesale niyam: packaging nahi, GST nahi — amount final hai.
     for (const requested of items) {
       if (
         !mongoose.Types.ObjectId.isValid(requested.productId) ||
@@ -225,9 +225,10 @@ export async function POST(request) {
         currentSilverRate: activeSilverRate,
       });
 
-      // Wholesale Cost = (Weight * Bill Silver Rate) + (Weight * Batch Cost Labour/gm) + Packaging (₹50)
+      // Wholesale Cost = (Weight * Bill Silver Rate) + (Weight * Batch Cost Labour/gm)
+      // Packaging wholesale me nahi lagti.
       const wholesaleCostAtSale = round2(
-        weight * activeSilverRate + weight * batch.labourPerGram + PACKAGING_COST
+        weight * activeSilverRate + weight * batch.labourPerGram
       );
 
       // Wholesale Selling Price = (Weight * Bill Silver Rate) + (Weight * Custom Making/gm)
@@ -251,12 +252,10 @@ export async function POST(request) {
         calculatedSourceCost:
           piece.calculatedSourceCost ?? pricing?.cpSource ?? wholesaleCostAtSale,
         replacementCostAtSale: wholesaleCostAtSale,
-        packagingCostAtSale: PACKAGING_COST,
+        packagingCostAtSale: 0,
         costAtSale: wholesaleCostAtSale,
-        profitAtSale: round2(
-          listPrice / (1 + (Number(process.env.GST_RATE) || 3) / 100) -
-            wholesaleCostAtSale
-        ),
+        // GST nahi: listPrice hi sale hai.
+        profitAtSale: round2(listPrice - wholesaleCostAtSale),
       });
     }
 
@@ -269,21 +268,16 @@ export async function POST(request) {
     );
     const netAmount = Math.round(grossAmount);
 
-    const taxRate = Number(process.env.GST_RATE || 3);
-    const taxableValue = round2(netAmount / (1 + taxRate / 100));
-    const totalTax = round2(netAmount - taxableValue);
-    const cgst = round2(totalTax / 2);
-    const sgst = round2(totalTax - cgst);
-
+    // Wholesale me GST bilkul nahi: jo amount likha, wahi final.
     const taxSnapshot = {
-      rate: taxRate,
-      taxableValue,
-      cgst,
-      sgst,
+      rate: 0,
+      taxableValue: netAmount,
+      cgst: 0,
+      sgst: 0,
       igst: 0,
-      totalTax,
-      inclusive: true,
-      placeOfSupplyStateCode: "09",
+      totalTax: 0,
+      inclusive: false,
+      placeOfSupplyStateCode: "",
     };
 
     const paid =
@@ -319,7 +313,7 @@ export async function POST(request) {
     const totalCostAtSale = round2(
       normalizedItems.reduce((sum, item) => sum + item.costAtSale, 0)
     );
-    const profitAtSale = round2(taxableValue - totalCostAtSale);
+    const profitAtSale = round2(netAmount - totalCostAtSale);
     const billNumber = await generateInvoiceNumber();
 
     const saleItems = normalizedItems.map((item) => ({
@@ -403,7 +397,7 @@ export async function POST(request) {
             discountAmount: 0,
             netAmount,
             totalCostAtSale,
-            profitBasis: "ex_gst",
+            profitBasis: "no_gst",
             returnedProfitReversed: 0,
             profitAtSale,
             taxSnapshot,

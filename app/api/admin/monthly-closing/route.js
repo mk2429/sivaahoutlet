@@ -14,7 +14,7 @@ import JewelleryLedger from "../../../models/JewelleryLedger";
 import SilverMatch from "../../../models/SilverMatch";
 import OutletPurchase from "../../../models/OutletPurchase";
 import Product from "../../../models/Product";
-import { profitSummary, itemProfitExGst, PROFIT_FORMULA } from "../../../../lib/profit";
+import { profitSummary, itemProfitExGst, itemReplacementCost, isWholesaleSale, PROFIT_FORMULA } from "../../../../lib/profit";
 import { paymentLines } from "../../../../lib/payments";
 import { TESTING_MODE, CUTOVER_MONTH, CUTOVER_DATE, CUTOVER_DATE_TEXT, supplierPayableSummary } from "../../../../lib/books";
 
@@ -578,8 +578,8 @@ export async function GET(request) {
         const productProfitBreakdown = [];
         for (const sale of sales) {
             for (const item of sale.items || []) {
-                const cost = item.replacementCostAtSale ?? item.costAtSale;
-                if (cost == null || !Number.isFinite(Number(cost))) continue;
+                const cost = itemReplacementCost(item, sale);
+                if (cost == null) continue;
                 const weight = Number(item.weight || 0);
                 const saleRate = Number(sale.silverRateAtSale || 0);
                 const batchId = String(item.batchId || "");
@@ -592,11 +592,13 @@ export async function GET(request) {
                     labourPerGram,
                     silverCost: Number((weight * saleRate).toFixed(2)),
                     labourCost: labourPerGram === null ? null : Number((weight * labourPerGram).toFixed(2)),
-                    packagingCost: 50,
+                    packagingCost: isWholesaleSale(sale) ? 0 : Number(item.packagingCostAtSale ?? 50),
                     replacementCost: Number(cost),
                     sellingPrice: Number(item.finalPrice || 0),
-                    sellingPriceExGst: Number((Number(item.finalPrice || 0) / (1 + (Number(sale.taxSnapshot?.rate) || 3) / 100)).toFixed(2)),
-                    operatingMargin: itemProfitExGst(item, Number(sale.taxSnapshot?.rate) || 3),
+                    sellingPriceExGst: isWholesaleSale(sale)
+                        ? Number(item.finalPrice || 0)
+                        : Number((Number(item.finalPrice || 0) / (1 + (Number(sale.taxSnapshot?.rate) || 3) / 100)).toFixed(2)),
+                    operatingMargin: itemProfitExGst(item, Number(sale.taxSnapshot?.rate) || 3, sale),
                 });
             }
         }

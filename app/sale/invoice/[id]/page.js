@@ -214,6 +214,11 @@ function InvoiceContent() {
   }
 
   const tax = sale.taxSnapshot || {};
+  // Wholesale bill: GST bilkul nahi, amount final hai. Tax lines,
+  // GSTIN, HSN aur retail exchange terms nahi dikhenge.
+  const isWholesale =
+    sale.saleType === "wholesale" ||
+    /^\s*wholesale\s*$/i.test(sale.customerSnapshot?.name || "");
   const invoiceTotalExact = Math.round(Number(sale.netAmount) || 0);
   const taxableValueExact =
     Number(tax.taxableValue) > 0
@@ -288,7 +293,7 @@ function InvoiceContent() {
           </div>
 
           <div className="inv-meta">
-            <h1>{replacedItems.length > 0 ? "TAX / EXCHANGE INVOICE" : "TAX INVOICE"}</h1>
+            <h1>{isWholesale ? "INVOICE" : replacedItems.length > 0 ? "TAX / EXCHANGE INVOICE" : "TAX INVOICE"}</h1>
             <p>
               <b>Invoice No:</b> {sale.billNumber}
             </p>
@@ -305,9 +310,11 @@ function InvoiceContent() {
 
             {seller?.address && <p>{seller.address}</p>}
 
-            <p>
-              <b>GSTIN:</b> {seller?.gstin || "09AAWHS3038L1ZB"}
-            </p>
+            {!isWholesale && (
+              <p>
+                <b>GSTIN:</b> {seller?.gstin || "09AAWHS3038L1ZB"}
+              </p>
+            )}
 
             {seller?.phone && (
               <p>
@@ -342,7 +349,7 @@ function InvoiceContent() {
               </p>
             )}
 
-            {sale.customerSnapshot?.gstin && (
+            {!isWholesale && sale.customerSnapshot?.gstin && (
               <p>
                 <b>Customer GSTIN:</b> {sale.customerSnapshot.gstin}
               </p>
@@ -357,7 +364,7 @@ function InvoiceContent() {
               <tr>
                 <th>#</th>
                 <th>Description</th>
-                <th>HSN</th>
+                {!isWholesale && <th>HSN</th>}
                 <th>Qty</th>
                 <th>Price</th>
                 <th>Discount</th>
@@ -385,7 +392,7 @@ function InvoiceContent() {
                     )}
                   </td>
 
-                  <td>{item.hsnCode || "7113"}</td>
+                  {!isWholesale && <td>{item.hsnCode || "7113"}</td>}
                   <td>1</td>
                   <td>{money(item.listPrice)}</td>
                   <td>{money(item.discountAmount)}</td>
@@ -505,6 +512,8 @@ function InvoiceContent() {
               <b>− {money(sale.discountAmount)}</b>
             </div>
 
+            {!isWholesale && (
+              <>
             <div>
               <span>Taxable value</span>
               <b>{moneyExact(taxableValueExact)}</b>
@@ -525,6 +534,8 @@ function InvoiceContent() {
                 <span>IGST</span>
                 <b>{moneyExact(igstExact)}</b>
               </div>
+            )}
+              </>
             )}
 
             <div className="inv-total">
@@ -652,6 +663,8 @@ function InvoiceContent() {
         )}
 
         <footer className="inv-footer">
+          {!isWholesale && (
+            <>
           <p style={{ fontWeight: 700 }}>
             7 Days Exchange, Terms &amp; Conditions Apply
           </p>
@@ -665,6 +678,8 @@ function InvoiceContent() {
             forward. Exchanges are final. Full policy:
             sivaah.in/offline-policies
           </p>
+            </>
+          )}
           <p>Electronically generated invoice</p>
           <b>Thank you for choosing Sivaah.</b>
         </footer>

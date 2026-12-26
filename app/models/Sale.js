@@ -213,7 +213,7 @@ const SaleSchema = new mongoose.Schema(
     // "ex_gst": profitAtSale snapshots GST ke bina hain (naye bills).
     // "legacy": purane bills, profit me GST shamil tha — lib/profit.js
     // padhte waqt GST ghata deta hai, data badla nahi jata.
-    profitBasis: { type: String, enum: ["legacy", "ex_gst"], default: "legacy" },
+    profitBasis: { type: String, enum: ["legacy", "ex_gst", "no_gst"], default: "legacy" },
     returnedProfitReversed: { type: Number, default: 0 },
     profitAtSale: { type: Number, default: 0 },
 

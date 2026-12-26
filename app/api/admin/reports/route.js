@@ -98,7 +98,7 @@ function finalizeTotals(totals) {
 function getProfitSnapshot(item, sale) {
   // Ek hi definition (lib/profit.js): finalPrice GST ke bina − replacement
   // cost (sale-time snapshot). Aaj ke rate se purani sale kabhi nahi.
-  return itemProfitExGst(item, Number(sale?.taxSnapshot?.rate) || 3);
+  return itemProfitExGst(item, Number(sale?.taxSnapshot?.rate) || 3, sale);
 }
 
 export async function GET(request) {
