@@ -943,9 +943,14 @@ export default function SaleDashboard() {
           <h1>New Sale</h1>
         </div>
 
-        <Link href="/" className="sale-home-button">
-          ← Home
-        </Link>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Link href="/sale/stock-check" className="sale-home-button">
+            Stock Check
+          </Link>
+          <Link href="/" className="sale-home-button">
+            ← Home
+          </Link>
+        </div>
       </header>
 
       {error && <div className="sale-alert">{error}</div>}
