@@ -310,11 +310,9 @@ function InvoiceContent() {
 
             {seller?.address && <p>{seller.address}</p>}
 
-            {!isWholesale && (
-              <p>
-                <b>GSTIN:</b> {seller?.gstin || "09AAWHS3038L1ZB"}
-              </p>
-            )}
+            <p>
+              <b>GSTIN:</b> {seller?.gstin || "09AAWHS3038L1ZB"}
+            </p>
 
             {seller?.phone && (
               <p>
