@@ -289,6 +289,10 @@ export default function OutletDashboard() {
             <span>＋</span> Add Sale
           </a>
 
+          <a className="header-sale" href="/stock-check">
+            Stock Check
+          </a>
+
           <button
             className="header-collection"
             onClick={loadCollections}
